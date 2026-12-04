@@ -862,3 +862,13 @@ CPUだけの登録と環境設定の復元は自動化済み: `HaasWorkerTests.c
 | **手順** | 1区間目に生成上限を返す。分割後の前半が成功する場合と再び上限に達する場合について、後半と次の発話を正常終了させる |
 | **期待結果** | 上限到達時の部分本文は入らず、成功した区間と後続発話だけが順に確定する |
 | **自動化済み** | `modelLimitContinuesRecording` |
+
+### REC-34 Haasの区間ごとの初回表示
+
+| 項目 | 内容 |
+|---|---|
+| **前提** | 合成音声バッファを使う自動テストを実行できる |
+| **手順** | `swift test --filter 'HaasPreviewScheduleTests|partialThenCachedFinal'` を実行する |
+| **期待結果** | 途中結果が空の間は200ms間隔で更新し、文字が出ると次の更新まで500ms待つ。ファイル検索で区間を確定した後は、次の区間でも200msで初回更新が可能になる |
+
+自動化済み: `HaasPreviewScheduleTests` / `HaasRecognizerTests.partialThenCachedFinal`。

@@ -7,7 +7,7 @@ private final class HaasRecognitionRun {
   var audio = HaasAudioWindow()
   var acceptingAudio = true
   var commitThrough = 0
-  var nextUpdateMilliseconds = voxNowMilliseconds() + 500
+  var previewSchedule = HaasPreviewSchedule(startMilliseconds: voxNowMilliseconds())
   var inference: Task<Void, Never>?
   var failure: (any Error)?
   var previewEndFrame = 0
@@ -166,9 +166,8 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
 
   private func schedule(_ run: HaasRecognitionRun, force: Bool = false) {
     guard self.run === run, run.inference == nil, run.failure == nil, run.audio.frameCount > 0 else { return }
-    guard force || voxNowMilliseconds() >= run.nextUpdateMilliseconds else { return }
     guard force || run.audio.endFrame > run.previewEndFrame else { return }
-    run.nextUpdateMilliseconds = voxNowMilliseconds() + 500
+    guard run.previewSchedule.beginUpdate(at: voxNowMilliseconds(), hasPreview: !run.previewText.isEmpty, force: force) else { return }
     run.inference = Task { @MainActor in
       do {
         try await self.recognize(run)
@@ -178,6 +177,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
         run.failure = error
         voxLog("recognition_failed engine=\(engine.rawValue)")
       }
+      run.previewSchedule.finishUpdate(at: voxNowMilliseconds(), hasPreview: !run.previewText.isEmpty)
       run.inference = nil
       if run.acceptingAudio { self.schedule(run) }
     }

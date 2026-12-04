@@ -346,22 +346,33 @@ struct HaasRecognizerTests {
     await recognizer.abort()
   }
 
-  @Test("話している途中で結果を出し、同じ音声の確定では再認識しない")
+  @Test("各区間の最初の更新で途中結果を出し、同じ音声の確定では再認識しない")
   func partialThenCachedFinal() async throws {
     let worker = StubHaasWorker()
     let recognizer = HaasSpeechRecognizer(worker: worker)
     var updates: [RecognitionUpdate] = []
     recognizer.onUpdate = { updates.append($0) }
     let format = try await recognizer.start(onPreparation: nil)
-    try await Task.sleep(for: .milliseconds(510))
-    try recognizer.append(audio(8000, format: format))
-    await VoxPoll.wait(
-      until: { !updates.isEmpty }, deadline: voxNowMilliseconds() + 1000,
-      step: .milliseconds(5), now: voxNowMilliseconds)
-    #expect(updates.first?.isFinal == false)
-    try await recognizer.finish()
-    #expect(updates.map(\.isFinal) == [false, true])
+    func expectFirstPreview() async throws {
+      let previousCount = updates.count
+      try await Task.sleep(for: .milliseconds(210))
+      try recognizer.append(audio(3200, format: format))
+      await VoxPoll.wait(
+        until: { updates.count > previousCount }, deadline: voxNowMilliseconds() + 1000,
+        step: .milliseconds(5), now: voxNowMilliseconds)
+      try #require(updates.count > previousCount && updates.last?.isFinal == false)
+    }
+    try await expectFirstPreview()
+    // 途中結果が出た直後は 500ms 周期へ戻るため、210ms 後の追加入力だけでは再認識しない
+    try await Task.sleep(for: .milliseconds(210))
+    try recognizer.append(audio(3200, format: format))
+    try await Task.sleep(for: .milliseconds(30))
     #expect(await worker.requests.count == 1)
+    await recognizer.finalizeSegment(reason: .palette)
+    try await expectFirstPreview()
+    try await recognizer.finish()
+    #expect(updates.map(\.isFinal) == [false, true, false, true])
+    #expect(await worker.requests.count == 3)
     await recognizer.abort()
   }
 

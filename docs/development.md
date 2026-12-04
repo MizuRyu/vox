@@ -112,6 +112,8 @@ VOX_ENGINE_REPLAY_AUDIO="$PWD/z-ai/2026-10-28-speech-streaming-check/input.aiff"
 
 `SpeechGateTests` / `SpeechVocabularyTests` / `SessionVocabularyTests`は発話区間の再認識抑止、会話本文だけからの抽出、フォルダ・期限・並行セッション・読み取り上限を検査する。`HaasWorkerTests.sessionKeywords`と`HaasRecognizerTests.keywordCorrectionAtCommit`は、ヒントを確定時だけ使い、次の録音へ持ち越さないことを検査する。
 
+`HaasPreviewScheduleTests`は空結果の200ms周期、表示中の500ms周期、強制確定後の200ms周期を境界時刻で検査する。`HaasRecognizerTests.partialThenCachedFinal`は連続する2区間の初回表示と、確定時の結果再利用を検査する。
+
 `HaasRecognizerTests.speechEndpointCommitsPreview`は音量床を待たないVAD終端の確定、`parallelVocabularyPreparation` / `cancelVocabularyPreparation`はモデルと用語の並行準備・中止を検査する。`boundedWindowsCoverAllFrames`は12秒区切りの音声と時刻を保ち、途中を文末扱いしないことも確認する。`QuestionMarkTests`はHaasの文末補完と既存約物・途中の節の保護、`FillerTests` / `SectionTests.hesitationKeepsTypedTail`は表記・引用・返事・除去後の手入力を検査する。
 
 診断ログ`speech_vocabulary`には供給のstatus / count / elapsed_msだけを出す。`pause_commit_count`にはHaas自身のVADによる確定も加える。録音時刻のschemaは変えない。

@@ -123,7 +123,7 @@ xattr -dr com.apple.quarantine /Applications/Vox.app
 |---|---|
 | 実行場所 | 端末内。HaasとCohereは子プロセスで動き、Apple は OS が管理 |
 | 初回の取得 | HaasとCohereは共通ランタイムと選んだ認識モデルを取得・検証。モデルはHaasが約352MB、2Bが約1.22GB、Nanoが約267MB。Apple は OS が日本語モデルを取得。以後の認識はネットワーク不要 |
-| 途中結果の更新 | HaasとCohereは500ms間隔で再認識。Apple は `.fastResults` で約1秒周期の更新 |
+| 途中結果の更新 | HaasとCohereは区間の最初の文字が出るまで200ms間隔、表示中は500ms間隔で再認識。Apple は `.fastResults` で約1秒周期の更新 |
 | 外部への送信 | 音声も本文も送信しない |
 
 モデルを選んだ理由と比較結果は [ADR-036](docs/adr/036-haas-ja-dialogue-q4.md) を参照してください。

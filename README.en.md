@@ -48,7 +48,7 @@ Vox defaults to Haas-ja-v1.0-dialogue Q4_K. Select Haas, Cohere Transcribe 2.0 (
 |---|---|
 | Where it runs | On device. Haas and Cohere share a local worker runtime; Apple is managed by the OS |
 | First run | Haas and Cohere download a shared runtime and the selected Q4 weights (352 MB for Haas, 1.22 GB for 2B or 267 MB for Nano). Apple downloads its Japanese model through the OS. Recognition then works offline |
-| Partial results | Haas and Cohere re-recognize every 500ms; Apple uses `.fastResults` for updates roughly once a second |
+| Partial results | Haas and Cohere check for the first text of each segment every 200 ms and update a visible preview every 500 ms. Apple uses `.fastResults` for updates roughly once a second |
 | Network | Neither audio nor text leaves the machine |
 
 Why this engine was chosen, and the candidates compared (Parakeet, Whisper variants), are in [docs/specs/02-speech-engines.md](docs/specs/02-speech-engines.md) (Japanese).
