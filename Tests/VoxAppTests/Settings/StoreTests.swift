@@ -34,6 +34,26 @@ struct SettingsStoreTests {
     #expect(controller.speechEngine == .haas)
   }
 
+  @Test("押している間だけ録音するキーは保存してコントローラに届き、初期値に戻すと使わない")
+  func holdKeySaving() throws {
+    let (root, store) = fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = SettingsModel(store: store, defaults: .standard)
+    #expect(model.holdKey == nil)
+    model.holdKey = .rightOption
+    #expect(model.save())
+    #expect(try store.load().holdKey == .rightOption)
+    let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
+    var delivered: HotkeyConfiguration?
+    controller.onConfigurationChange = { delivered = $0 }
+    controller.reload()
+    #expect(delivered?.hold == .rightOption)
+    model.resetDraft()
+    #expect(model.holdKey == nil)
+    #expect(model.save())
+    #expect(try store.load().holdKey == nil)
+  }
+
   /// 保存先だけを持つ使い捨ての設定。呼び出し側が root を消す。
   private func fixture() -> (root: URL, store: SettingsStore) {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(

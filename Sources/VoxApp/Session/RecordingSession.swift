@@ -29,6 +29,8 @@ final class RecordingSession {
   var rawTentative = ""
   var autoEnterCancelled = false
   var cancelRequested = false
+  /// ADR-037。長押しのキーで始めた回。離したら確定し、開始の準備中に離したら取り消す。
+  var finishesOnRelease = false
   /// 準備中に入力デバイスが変わった。開始処理が戻ったところで諦める。
   var captureInterrupted = false
   /// ADR-020。この録音の無音での区切り。パレットで締めた時刻も入れる。

@@ -23,7 +23,15 @@ public enum HotkeySettingsError: Error, LocalizedError {
 public struct HotkeyConfiguration: Equatable, Sendable {
   public let toggle: HotkeyBinding
   public let palette: HotkeyBinding
+  /// ADR-037。nil は長押しの録音を使わない。
+  public let hold: HoldKey?
   public static let standard = Self(toggle: .commandShiftSpace, palette: .controlP)
+
+  public init(toggle: HotkeyBinding, palette: HotkeyBinding, hold: HoldKey? = nil) {
+    self.toggle = toggle
+    self.palette = palette
+    self.hold = hold
+  }
 }
 
 public struct HotkeyOverrides: Sendable {
@@ -52,6 +60,8 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   public var schemaVersion: Int = 1
   public var toggleKey: String?
   public var paletteKey: String?
+  /// ADR-037。押している間だけ録音するキー。nil は使わない。
+  public var holdKey: HoldKey?
   public var autoEnterEnabled: Bool
   public var autoEnterUnverified: Bool
   public var voiceProcessingEnabled: Bool
@@ -65,7 +75,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   public var keepTextOnClipboard: Bool
 
   public init(
-    toggleKey: String? = nil, paletteKey: String? = nil,
+    toggleKey: String? = nil, paletteKey: String? = nil, holdKey: HoldKey? = nil,
     autoEnterEnabled: Bool = false, autoEnterUnverified: Bool = false,
     voiceProcessingEnabled: Bool = false, microphoneInput: MicrophoneInput = .automatic,
     speechEngine: SpeechEngine = .haas, externalControlEnabled: Bool = false,
@@ -74,6 +84,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   ) {
     self.toggleKey = toggleKey
     self.paletteKey = paletteKey
+    self.holdKey = holdKey
     self.autoEnterEnabled = autoEnterEnabled
     self.autoEnterUnverified = autoEnterUnverified
     self.voiceProcessingEnabled = voiceProcessingEnabled
@@ -88,6 +99,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     case schemaVersion = "schema_version"
     case toggleKey = "toggle_key"
     case paletteKey = "palette_key"
+    case holdKey = "hold_key"
     case autoEnterEnabled = "auto_enter_enabled"
     case autoEnterUnverified = "auto_enter_unverified"
     case voiceProcessingEnabled = "voice_processing_enabled"
@@ -109,6 +121,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
     toggleKey = try container.decodeIfPresent(String.self, forKey: .toggleKey)
     paletteKey = try container.decodeIfPresent(String.self, forKey: .paletteKey)
+    holdKey = try container.decodeIfPresent(HoldKey.self, forKey: .holdKey)
     autoEnterEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoEnterEnabled) ?? false
     let legacy = try decoder.container(keyedBy: LegacyKeys.self)
     let migrated = (try? legacy.decodeIfPresent(String.self, forKey: .autoEnterMode)) == "after_paste"
@@ -147,7 +160,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     try toggle.validateForSettings()
     try palette.validateForSettings()
     guard toggle != palette else { throw HotkeySettingsError.duplicateShortcuts }
-    return HotkeyConfiguration(toggle: toggle, palette: palette)
+    return HotkeyConfiguration(toggle: toggle, palette: palette, hold: holdKey)
   }
 }
 

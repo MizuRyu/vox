@@ -85,6 +85,8 @@ final class VoxController {
       guard let self, !hud.model.isComposing else { return false }
       return state == .recording
     }
+    hotkeys.wantsHold = { [weak self] in self?.state == .idle }
+    hotkeys.holdOwnsRecording = { [weak self] in self?.recording?.finishesOnRelease == true }
     hotkeys.onEvent = { [weak self] event in
       self?.handle(event)
     }
@@ -203,22 +205,16 @@ final class VoxController {
   private func handle(_ event: HotkeyEvent) {
     switch event {
     case .toggle(let at):
-      if palette.isOpen {
-        // パレットを出したままトグルされたら、挿入せず閉じてから通常の確定に進む。
-        palette.close(insert: nil, fileNameOnly: false)
-      }
-      switch state {
-      case .idle:
-        begin(toggleOnMilliseconds: at, targetOverride: nil)
-      case .recording:
-        finish(toggleOffMilliseconds: at)
-      case .starting:
-        voxLog("toggle ignored state=starting")
-      case .finishing:
-        voxLog("toggle ignored state=finishing")
-      }
+      toggle(at: at)
     case .palette(let at):
       openPalette(sigil: .file, atMilliseconds: at, typedRange: nil)
+    case .holdBegan(let at):
+      // トグルで始めた録音の途中で押しても、その録音の終わり方は変えない。
+      guard state == .idle else { return }
+      begin(toggleOnMilliseconds: at, targetOverride: nil)
+      recording?.finishesOnRelease = true
+    case .holdEnded(let at):
+      releaseHold(at: at)
     case .escape:
       if palette.isOpen {
         // パレット表示中のEscはファイル検索を閉じる。録音は止めない。
@@ -239,6 +235,34 @@ final class VoxController {
       case .idle:
         break
       }
+    }
+  }
+
+  private func toggle(at: Double) {
+    if palette.isOpen {
+      // パレットを出したままトグルされたら、挿入せず閉じてから通常の確定に進む。
+      palette.close(insert: nil, fileNameOnly: false)
+    }
+    switch state {
+    case .idle:
+      begin(toggleOnMilliseconds: at, targetOverride: nil)
+    case .recording:
+      finish(toggleOffMilliseconds: at)
+    case .starting:
+      voxLog("toggle ignored state=starting")
+    case .finishing:
+      voxLog("toggle ignored state=finishing")
+    }
+  }
+
+  private func releaseHold(at: Double) {
+    guard let recording, recording.finishesOnRelease, state == .starting || state == .recording
+    else { return }
+    // マイクが聞き始める前に離した回は、確定しても本文が空なので取り消す。処理の順ではなく時刻で決める。
+    if let since = recording.listeningSince, at >= since {
+      toggle(at: at)
+    } else {
+      handle(.escape(atMilliseconds: at))
     }
   }
 

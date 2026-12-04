@@ -34,6 +34,8 @@ public struct SettingsView: View {
             shortcutRow(
               "ファイル検索", detail: "録音中にファイルのパスを本文に入れます。",
               value: $model.paletteKey, override: model.overrides.palette)
+            Divider()
+            holdKeyRow
           }
           .padding(10)
         } label: {
@@ -261,6 +263,26 @@ public struct SettingsView: View {
         }
         .frame(maxHeight: 120)
       }
+    }
+  }
+
+  private var holdKeyRow: some View {
+    HStack(spacing: 16) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text("押している間だけ録音").font(.body.weight(.medium))
+        Text("キーを押し続けると録音し、離すと確定します。")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 8)
+      Picker("押している間だけ録音", selection: $model.holdKey) {
+        Text("使わない").tag(HoldKey?.none)
+        ForEach(HoldKey.allCases, id: \.self) { key in
+          Text(key.label).tag(HoldKey?.some(key))
+        }
+      }
+      .labelsHidden()
+      .frame(width: 152)
+      .disabled(model.loadFailed)
     }
   }
 

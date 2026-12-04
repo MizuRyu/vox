@@ -1,9 +1,11 @@
 // ホットキー。自前 CGEventTap（Sources/VoxM0FactCheck の events サブコマンドで
 // 動作確認済みの断片を土台にする）。
 // トグルのキーは設定画面と起動引数で変更できる（直起動の既定 ⌘⇧Space）。esc は HUD 表示中だけ拾う。
+// 長押しのキー（ADR-037）は flagsChanged で見る。修飾キーの出来事は飲まずに前面アプリへ渡す。
 //
 // 設定保存後は同じ event tap の照合キーを更新する。録音中は次回から反映する。
 
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -19,6 +21,9 @@ enum HotkeyEvent {
   case escape(atMilliseconds: Double)
   /// M3。コマンドパレット（既定 ⌃P）。
   case palette(atMilliseconds: Double)
+  /// ADR-037。長押しのキーを閾値まで押し続けた / 離した。
+  case holdBegan(atMilliseconds: Double)
+  case holdEnded(atMilliseconds: Double)
 }
 
 /// tap のコールバックで決められる分だけ。時刻を付けて出来事にするのは呼び出し側（tap の外）。
@@ -59,11 +64,26 @@ extension HotkeyBinding {
 @MainActor
 final class HotkeyMonitor {
   private static let escapeKeyCode: Int64 = 53
+  /// NX_SYSDEFINED。Swift の `CGEventType` に名前が無い。
+  private static let systemDefinedType: UInt32 = 14
+  /// NX_SUBTYPE_AUX_CONTROL_BUTTONS。NX_SYSDEFINED のうち音量・明るさなどの特殊キー。
+  private static let auxControlButtonsSubtype: Int16 = 8
 
   /// トグルのキー。MainActor 上で更新でき、tap の再登録は不要。
   var toggleChord: KeyChord = .commandShiftSpace
   /// パレットのキー。同上。
   var paletteChord: KeyChord = .controlP
+  /// 押している間だけ録音するキー。nil は使わない。開始前の判定待ちは変更で捨て、開始済みの回は元のキーで離せる。
+  var holdKey: HoldKey? {
+    didSet { if holdKey != oldValue, !holdGesture.isHolding { holdGesture.interrupt() } }
+  }
+  /// 押下を受けたキー。録音の開始で設定を読み直してキーが変わっても、離したことはこのキーで見る。
+  private var pressedHoldKey: HoldKey?
+  private var holdGesture = HoldGesture()
+  /// 長押しで録音を始めてよいか。待機中だけ true。押下時と閾値の時点の両方で見る。
+  var wantsHold: () -> Bool = { false }
+  /// 進行中の録音が長押しで始めた回か。押したままの Esc をその回の破棄にだけ使う。
+  var holdOwnsRecording: () -> Bool = { false }
 
   /// tap コールバックから同期的に呼ぶ。重い処理はしないこと（イベント配送が遅れる）。
   var onEvent: ((HotkeyEvent) -> Void)?
@@ -75,12 +95,18 @@ final class HotkeyMonitor {
   var isSuspended: () -> Bool = { false }
 
   private var tap: CFMachPort?
+  /// 長押しの判定待ちを、修飾キー + クリック・スクロール（複数選択、⌘ スクロールでの拡大など）で捨てるための受け身の監視。
+  /// tap に入れないのは、クリックの配送を main thread の処理に待たせないため。global は他アプリ宛て、
+  /// local は Vox 自身の画面宛てのクリックを受ける。
+  private var mouseMonitors: [Any] = []
   private var source: CFRunLoopSource?
   private var runLoop: CFRunLoop?
 
   func start() throws {
     guard tap == nil else { return }
-    let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
+    let mask = CGEventMask(
+      1 << CGEventType.keyDown.rawValue | 1 << CGEventType.flagsChanged.rawValue
+        | 1 << Self.systemDefinedType)
     let callback: CGEventTapCallBack = { _, type, event, userInfo in
       guard let userInfo else { return Unmanaged.passUnretained(event) }
       let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
@@ -111,12 +137,29 @@ final class HotkeyMonitor {
     self.runLoop = runLoop
     CFRunLoopAddSource(runLoop, source, .commonModes)
     CGEvent.tapEnable(tap: tap, enable: true)
+    let pointerInputs: NSEvent.EventTypeMask = [
+      .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .magnify
+    ]
+    let global = NSEvent.addGlobalMonitorForEvents(matching: pointerInputs) { [weak self] event in
+      self?.pointerInput(event)
+    }
+    let local = NSEvent.addLocalMonitorForEvents(matching: pointerInputs) { [weak self] event in
+      self?.pointerInput(event)
+      return event
+    }
+    mouseMonitors = [global, local].compactMap { $0 }
     voxLog(
       "hotkey toggle=\(toggleChord) key_code=\(toggleChord.keyCode) "
-        + "palette=\(paletteChord) palette_key_code=\(paletteChord.keyCode)")
+        + "palette=\(paletteChord) palette_key_code=\(paletteChord.keyCode) "
+        + "hold=\(holdKey?.rawValue ?? "-")")
   }
 
   func stop() {
+    // 止めた後は解放が届かないので、判定待ちを残さない（残るとタイマーだけで録音が始まる）。
+    holdGesture = HoldGesture()
+    pressedHoldKey = nil
+    mouseMonitors.forEach(NSEvent.removeMonitor)
+    mouseMonitors = []
     guard let tap else { return }
     CGEvent.tapEnable(tap: tap, enable: false)
     if let source, let runLoop {
@@ -133,17 +176,34 @@ final class HotkeyMonitor {
   private func handle(type: CGEventType, event: CGEvent) -> Bool {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+      // 止まっている間の出来事は届かない。押し続けていたかは分からないので開始前の判定待ちは捨て、
+      // 開始済みの回は実際のキーの状態で離したかを確かめ直す。離した時刻は分からないので、
+      // 話した本文を失わない確定の側に倒す。離した後から再開までの発話も本文に入りうる。
+      holdGesture.interrupt()
+      if let pressedHoldKey,
+        !pressedHoldKey.isPressed(flags: CGEventSource.flagsState(.combinedSessionState).rawValue) {
+        releaseHold(at: voxNowMilliseconds())
+      }
+      return false
+    }
+    // 解放は設定画面が前にあっても取りこぼさない。押下の受け付けは handleFlagsChanged が止める。
+    if type == .flagsChanged {
+      handleFlagsChanged(
+        keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags.rawValue,
+        at: Self.milliseconds(of: event))
+      return false
+    }
+    if type.rawValue == Self.systemDefinedType {
+      // fn + 音量キーなどの組み合わせ。入力機器の設定変更の通知などほかの種類では捨てない。出来事はそのまま渡す。
+      if NSEvent(cgEvent: event)?.subtype.rawValue == Self.auxControlButtonsSubtype { holdGesture.interrupt() }
       return false
     }
     guard type == .keyDown, !isSuspended() else { return false }
+    holdGesture.interrupt()
 
     let now = voxNowMilliseconds()
     let hotkeyEvent: HotkeyEvent
-    switch Self.decide(
-      keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags,
-      isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-      toggle: toggleChord, palette: paletteChord, wantsPalette: wantsPalette(),
-      wantsEscape: wantsEscape()) {
+    switch decide(event) {
     case .pass: return false
     case .consume: return true
     case .toggle:
@@ -159,6 +219,96 @@ final class HotkeyMonitor {
     // キーボード全体の配送が止まるので、次のホップに逃がす（A-2）。
     Task { @MainActor in self.onEvent?(hotkeyEvent) }
     return true
+  }
+
+  /// 押したままの修飾で何にも一致しない Esc だけ、長押しのキーの修飾を除いて照合し直す（押したまま破棄できる）。
+  /// 先に元の修飾で照合するのは、右⌘を `⌘⇧Space` などの⌘として使えるようにするため。
+  private func decide(_ event: CGEvent) -> HotkeyDecision {
+    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+    let check = { (flags: CGEventFlags) in
+      Self.decide(
+        keyCode: keyCode, flags: flags,
+        isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+        toggle: self.toggleChord, palette: self.paletteChord, wantsPalette: self.wantsPalette(),
+        wantsEscape: self.wantsEscape())
+    }
+    let decision = check(event.flags)
+    guard decision == .pass, keyCode == Self.escapeKeyCode, holdGesture.isHolding, holdOwnsRecording(),
+      let pressedHoldKey
+    else { return decision }
+    // 照合し直して採るのは破棄だけ。`ctrl+escape` などのトグルを、設定外の組み合わせで発火させない。
+    let stripped = CGEventFlags(rawValue: pressedHoldKey.strippingOwnModifier(from: event.flags.rawValue))
+    return check(stripped) == .escape ? .escape : decision
+  }
+
+  /// 出来事が起きた時刻（`systemUptime` と同じ基準）。tap の処理が遅れても、録音の開始時刻と比べられる。
+  private static func milliseconds(of event: CGEvent) -> Double {
+    NSEvent(cgEvent: event).map { $0.timestamp * 1_000 } ?? voxNowMilliseconds()
+  }
+
+  /// ほかの修飾キーの変化は組み合わせの途中とみなす。
+  private func handleFlagsChanged(keyCode: Int64, flags: UInt64, at: Double) {
+    if let pressedHoldKey {
+      // ほかの修飾キーの出来事でも離したかを確かめる。認証画面などで解放だけが届かなかった回を終える。
+      if !pressedHoldKey.isPressed(flags: flags) {
+        releaseHold(at: at)
+      } else if keyCode != pressedHoldKey.keyCode {
+        holdGesture.interrupt()
+      }
+      return
+    }
+    guard let holdKey, keyCode == holdKey.keyCode, holdKey.isPressedAlone(flags: flags), canBeginHold()
+    else { return }
+    pressHold(holdKey, at: at)
+  }
+
+  /// 押下で判定を始め、閾値の時刻にもう一度見る。閾値の間に離した・組み合わせた回は `.none` になる。
+  private func pressHold(_ key: HoldKey, at: Double) {
+    pressedHoldKey = key
+    holdGesture.press(at: at)
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(Int(HoldGesture.thresholdMilliseconds)))
+      // 待つ間に設定画面が前に出た・別の経路で録音が始まった・ドラッグ中の回は始めない。
+      guard self.canBeginHold() else {
+        self.holdGesture.interrupt()
+        return
+      }
+      let at = voxNowMilliseconds()
+      guard self.holdGesture.check(at: at) == .begin else { return }
+      voxLog("hotkey hold_began at_ms=\(at)")
+      self.emit(.holdBegan(atMilliseconds: at))
+    }
+  }
+
+  private nonisolated func pointerInput(_ event: NSEvent) {
+    guard Self.isUserPointerInput(event) else { return }
+    let at = event.timestamp * 1_000
+    Task { @MainActor in self.holdGesture.interrupt(occurredAt: at) }
+  }
+
+  /// 指を離した後の慣性スクロールと、移動量のない終了の通知は利用者の操作ではないので、組み合わせとみなさない。
+  nonisolated static func isUserPointerInput(_ event: NSEvent) -> Bool {
+    // momentumPhase・scrollingDelta はスクロール以外で読むと AppKit が例外を投げる。種類を先に見る。
+    guard event.type == .scrollWheel else { return true }
+    let moved = event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0
+    return event.momentumPhase.isEmpty && moved
+  }
+
+  /// マウスボタンを押している間は修飾キー + ドラッグ（⌥ で複製など）とみなす。
+  /// クリックの監視が閾値の判定より遅れて届いた回も、ボタンが押されたままならここで止まる。
+  private func canBeginHold() -> Bool {
+    !isSuspended() && wantsHold() && NSEvent.pressedMouseButtons == 0
+  }
+
+  private func releaseHold(at: Double) {
+    pressedHoldKey = nil
+    guard holdGesture.release() == .end else { return }
+    voxLog("hotkey hold_released at_ms=\(at)")
+    emit(.holdEnded(atMilliseconds: at))
+  }
+
+  private func emit(_ event: HotkeyEvent) {
+    Task { @MainActor in self.onEvent?(event) }
   }
 
   /// 飲むかどうかと、何を起こすか。AX にもアプリ状態にも触らない（tap の中で決める分）。

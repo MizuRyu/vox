@@ -7,6 +7,7 @@ import VoxCore
 public final class SettingsModel: ObservableObject {
   @Published public var toggleKey = ""
   @Published public var paletteKey = ""
+  @Published public var holdKey: HoldKey?
   @Published public var autoEnterEnabled = false
   @Published public var autoEnterUnverified = false
   @Published public var voiceProcessingEnabled = false
@@ -186,6 +187,7 @@ public final class SettingsModel: ObservableObject {
     }
     toggleKey = original.toggleKey ?? defaults.toggle.spec
     paletteKey = original.paletteKey ?? defaults.palette.spec
+    holdKey = original.holdKey
     autoEnterEnabled = original.autoEnterEnabled
     autoEnterUnverified = original.autoEnterUnverified
     voiceProcessingEnabled = original.voiceProcessingEnabled
@@ -199,6 +201,7 @@ public final class SettingsModel: ObservableObject {
   public func resetDraft() {
     toggleKey = defaults.toggle.spec
     paletteKey = defaults.palette.spec
+    holdKey = nil
     autoEnterEnabled = false
     autoEnterUnverified = false
     voiceProcessingEnabled = false
@@ -219,6 +222,7 @@ public final class SettingsModel: ObservableObject {
       var settings = HotkeySettings(
         toggleKey: resetting && toggleKey == defaults.toggle.spec ? nil : toggleKey,
         paletteKey: resetting && paletteKey == defaults.palette.spec ? nil : paletteKey,
+        holdKey: holdKey,
         autoEnterEnabled: autoEnterEnabled,
         autoEnterUnverified: autoEnterUnverified,
         voiceProcessingEnabled: voiceProcessingEnabled, microphoneInput: microphoneInput,

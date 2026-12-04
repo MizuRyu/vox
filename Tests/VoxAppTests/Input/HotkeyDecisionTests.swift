@@ -1,6 +1,7 @@
 // A-2 / A-4。tap のコールバックで決める分だけを取り出した判定。
 // 何を飲むか、何を起こすかを、AX にもアプリ状態にも触らずに確かめる。
 
+import AppKit
 import CoreGraphics
 import Foundation
 import Testing
@@ -52,5 +53,24 @@ struct HotkeyDecisionTests {
         decide(keyCode: keyCode, flags: flags, isAutorepeat: true) == .consume,
         "キーリピートを出来事にした key_code=\(keyCode)")
     }
+  }
+
+  @Test("クリックはスクロール用の値を読まずに組み合わせとみなし、移動量のないスクロールは除く")
+  func pointerInputsAreClassifiedWithoutScrollOnlyFields() throws {
+    let click = try #require(
+      NSEvent.mouseEvent(
+        with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    #expect(HotkeyMonitor.isUserPointerInput(click), "クリックを組み合わせとみなさなかった")
+
+    let scroll = try #require(
+      CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 5, wheel2: 0, wheel3: 0)
+        .flatMap(NSEvent.init(cgEvent:)))
+    #expect(HotkeyMonitor.isUserPointerInput(scroll), "移動したスクロールを組み合わせとみなさなかった")
+
+    let still = try #require(
+      CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 0, wheel2: 0, wheel3: 0)
+        .flatMap(NSEvent.init(cgEvent:)))
+    #expect(!HotkeyMonitor.isUserPointerInput(still), "移動量のないスクロールで判定待ちを捨てた")
   }
 }
