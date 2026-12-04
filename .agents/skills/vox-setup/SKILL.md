@@ -72,7 +72,7 @@ macOS が再起動を求めたら Vox を終了して開き直す。ソースか
 | `schema_version` | int | `1` | 形式の版。新しい版のファイルは古い vox で開けない |
 | `toggle_key` | string \| null | `null`（= `cmd+shift+space`） | 録音開始／確定して貼り付け |
 | `palette_key` | string \| null | `null`（= `ctrl+p`） | ファイル検索パレット |
-| `hold_key` | string \| 無し | 無し（= 使わない） | 押している間だけ録音し、離すと確定するキー。`fn` / `right_cmd` / `right_opt`。0.3 秒押し続け、その間にほかのキーが入らないときだけ開始（ADR-037）。設定画面「押している間だけ録音」 |
+| `hold_key` | string \| 無し | 無し（= 使わない） | 押している間だけ録音し、離すと確定するキー。`fn` / `right_cmd` / `right_opt` / `left_ctrl` / `right_ctrl`（ADR-038）。0.3 秒押し続け、その間にほかのキーが入らないときだけ開始（ADR-037）。設定画面「押している間だけ録音」 |
 | `auto_enter_enabled` | bool | `false` | 貼り付け後に Enter を送る |
 | `auto_enter_unverified` | bool | `false` | ターミナルなど、入力欄を読み返せないアプリと、読み返せても一致しないアプリ（T3 Code など）でも Enter を送る。貼り付け 0.5 秒後、同じアプリ・ウィンドウなら送る（ADR-035）。以前の「Enter の送り方」で「貼り付け後に送る」を選んでいた設定は、これをオンとして引き継ぐ |
 | `voice_processing_enabled` | bool | `false` | Apple のエコー除去・ノイズ抑制（実験的。再生中の音楽が小さくなる場合がある） |
@@ -135,7 +135,7 @@ VAD用の `libspeech.4.dylib` は `.app/Contents/Frameworks/` に本体と同じ
 | 操作 | 既定 |
 |---|---|
 | 録音開始／確定して貼り付け | `⌘⇧Space` |
-| 押している間だけ録音、離して確定 | 使わない（`hold_key` で `fn` / 右⌘ / 右⌥ を選ぶ。`fn` はシステム設定で🌐キーを「何もしない」に） |
+| 押している間だけ録音、離して確定 | 使わない（`hold_key` で `fn` / 右⌘ / 右⌥ / 左⌃ / 右⌃ を選ぶ。`fn` はシステム設定で🌐キーを「何もしない」に） |
 | ファイル検索 | `⌃P`（HUD で `@` を入力しても開く） |
 | 検索対象の候補を巡る | `⌘]`（パレット表示中。別 worktree → 最近使ったフォルダの順） |
 | 設定を開く | `⌘,`（Vox にフォーカスがあるとき） |

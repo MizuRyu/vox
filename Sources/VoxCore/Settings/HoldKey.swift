@@ -1,17 +1,21 @@
 import Foundation
 
-/// 押している間だけ録音するキー（ADR-037）。単独で押しても文字を打たない修飾キーに限る。
+/// 押している間だけ録音するキー（ADR-037、⌃ は ADR-038）。単独で押しても文字を打たない修飾キーに限る。
 public enum HoldKey: String, Codable, CaseIterable, Sendable {
   case function = "fn"
   case rightCommand = "right_cmd"
   case rightOption = "right_opt"
+  case leftControl = "left_ctrl"
+  case rightControl = "right_ctrl"
 
-  /// flagsChanged の仮想キーコード（kVK_Function / kVK_RightCommand / kVK_RightOption）。
+  /// flagsChanged の仮想キーコード（kVK_Function / kVK_RightCommand / kVK_RightOption / kVK_Control / kVK_RightControl）。
   public var keyCode: Int64 {
     switch self {
     case .function: 63
     case .rightCommand: 54
     case .rightOption: 61
+    case .leftControl: 59
+    case .rightControl: 62
     }
   }
 
@@ -20,6 +24,8 @@ public enum HoldKey: String, Codable, CaseIterable, Sendable {
     case .function: "fn"
     case .rightCommand: "右⌘"
     case .rightOption: "右⌥"
+    case .leftControl: "左⌃"
+    case .rightControl: "右⌃"
     }
   }
 
@@ -34,6 +40,8 @@ public enum HoldKey: String, Codable, CaseIterable, Sendable {
   private static let rightCommandDevice: UInt64 = 0x10
   private static let leftOptionDevice: UInt64 = 0x20
   private static let rightOptionDevice: UInt64 = 0x40
+  private static let leftControlDevice: UInt64 = 0x01
+  private static let rightControlDevice: UInt64 = 0x2000
 
   public func isPressed(flags: UInt64) -> Bool {
     flags & pressedMask != 0
@@ -57,6 +65,8 @@ public enum HoldKey: String, Codable, CaseIterable, Sendable {
     case .function: Self.secondaryFn
     case .rightCommand: Self.rightCommandDevice
     case .rightOption: Self.rightOptionDevice
+    case .leftControl: Self.leftControlDevice
+    case .rightControl: Self.rightControlDevice
     }
   }
 
@@ -65,6 +75,7 @@ public enum HoldKey: String, Codable, CaseIterable, Sendable {
     case .function: Self.secondaryFn
     case .rightCommand: Self.command
     case .rightOption: Self.option
+    case .leftControl, .rightControl: Self.control
     }
   }
 
@@ -73,6 +84,8 @@ public enum HoldKey: String, Codable, CaseIterable, Sendable {
     case .function: 0
     case .rightCommand: Self.leftCommandDevice
     case .rightOption: Self.leftOptionDevice
+    case .leftControl: Self.rightControlDevice
+    case .rightControl: Self.leftControlDevice
     }
   }
 }

@@ -15,6 +15,9 @@ struct HoldKeyTests {
   private let rightCommand: UInt64 = 0x10
   private let leftOption: UInt64 = 0x20
   private let rightOption: UInt64 = 0x40
+  private let control: UInt64 = 0x4_0000
+  private let leftControl: UInt64 = 0x01
+  private let rightControl: UInt64 = 0x2000
 
   @Test("right command alone is a hold, left command or a chord is not")
   func rightCommandAlone() {
@@ -41,6 +44,15 @@ struct HoldKeyTests {
     #expect(
       HoldKey.rightCommand.strippingOwnModifier(from: command | rightCommand | leftCommand)
         == command | leftCommand, "left command was dropped")
+  }
+
+  @Test("left and right control are told apart, and a chord with control is not a hold")
+  func controlKeys() {
+    #expect(HoldKey.leftControl.isPressedAlone(flags: control | leftControl))
+    #expect(!HoldKey.leftControl.isPressed(flags: control | rightControl), "right control matched left")
+    #expect(HoldKey.rightControl.isPressedAlone(flags: control | rightControl))
+    #expect(!HoldKey.leftControl.isPressedAlone(flags: control | leftControl | shift), "chord with shift")
+    #expect(HoldKey.leftControl.strippingOwnModifier(from: control | leftControl) == 0)
   }
 
   @Test("holding past the threshold begins and releasing ends")
