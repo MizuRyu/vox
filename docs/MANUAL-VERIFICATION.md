@@ -867,8 +867,7 @@ CPUだけの登録と環境設定の復元は自動化済み: `HaasWorkerTests.c
 
 | 項目 | 内容 |
 |---|---|
-| **前提** | 合成音声バッファを使う自動テストを実行できる |
-| **手順** | `swift test --filter 'HaasPreviewScheduleTests|partialThenCachedFinal'` を実行する |
-| **期待結果** | 途中結果が空の間は200ms間隔で更新し、文字が出ると次の更新まで500ms待つ。ファイル検索で区間を確定した後は、次の区間でも200msで初回更新が可能になる |
-
-自動化済み: `HaasPreviewScheduleTests` / `HaasRecognizerTests.partialThenCachedFinal`。
+| **前提** | Haas エンジンが選択され、初回モデル読み込みが完了している |
+| **手順** | 録音を始めて話し出し、最初の淡色文字が表示されるまでの体感と、話している途中の更新頻度を確認する。ファイル検索で区間を確定した直後の話し出しも確認する |
+| **期待結果** | 話し始めから最初の淡色文字が出るまでが短く、表示中は 500ms 間隔で安定して更新される。ファイル検索で確定した直後の区間でも最初の文字が素早く出る |
+| **自動化済み** | 200ms/500ms 周期の切り替え・遅延時のクールダウン・確定後の再利用: `swift test --filter 'HaasPreviewScheduleTests|partialThenCachedFinal'`。実マイクでの初回表示体感と CPU 負荷は手動確認する |
