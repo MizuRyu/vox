@@ -49,32 +49,6 @@ func residentControllerChecks() async throws {
 }
 
 @MainActor
-@Test("入力デバイスが変わったら、録音中は表示中の本文を挿入経路へ渡す")
-func captureInterruptionHandsVisibleTextToTheInsertionPath() {
-  #expect(
-    VoxController.captureInterruptionOutcome(
-      phase: .recording, head: "きょうは", tentative: "いい天気", tail: "メモ")
-      == .insert("きょうはいい天気メモ"),
-    "the visible text was not handed to the insertion path")
-  #expect(
-    VoxController.captureInterruptionOutcome(phase: .recording, head: "", tentative: "", tail: "")
-      == .giveUp,
-    "an empty screen did not give up")
-  #expect(
-    VoxController.captureInterruptionOutcome(
-      phase: .starting, head: "", tentative: "", tail: "") == .abortStart,
-    "a device change while starting did not abort the start")
-  #expect(
-    VoxController.captureInterruptionOutcome(
-      phase: .finishing, head: "きょうは", tentative: "", tail: "") == .ignore,
-    "a device change while finishing interrupted the running insertion")
-  #expect(
-    VoxController.captureInterruptionOutcome(phase: .idle, head: "", tentative: "", tail: "")
-      == .ignore,
-    "a device change while idle started a recording teardown")
-}
-
-@MainActor
 @Test("録音 1 回分は開始時の設定を写し取り、後から設定が変わっても動かない")
 func recordingSessionSnapshot() throws {
   NSApplication.shared.setActivationPolicy(.prohibited)

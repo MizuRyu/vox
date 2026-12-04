@@ -713,37 +713,10 @@ extension VoxController {
 
 // MARK: 入力デバイスの変化（録音の中断）
 
-/// 録音中にデバイスが変わって engine が止まったときの分岐。
-enum CaptureInterruptionOutcome: Equatable {
-  /// 録音中。表示中の本文を挿入経路へ渡す。
-  case insert(String)
-  /// 録音中だが画面にも何も残っていない。貼り付けずに閉じる。
-  case giveUp
-  /// 準備中。開始を諦める。
-  case abortStart
-  /// 確定中と待機中は、走っている挿入を邪魔しない。
-  case ignore
-}
-
 extension VoxController {
-  static func captureInterruptionOutcome(
-    phase: SettingsPresentationState.Phase, head: String, tentative: String, tail: String
-  ) -> CaptureInterruptionOutcome {
-    switch phase {
-    case .recording:
-      if case .insert(let text) = FinalizeFallback.decide(
-        head: head, tentative: tentative, tail: tail) {
-        return .insert(text)
-      }
-      return .giveUp
-    case .starting: return .abortStart
-    case .finishing, .idle: return .ignore
-    }
-  }
-
   private func captureInterrupted(transport: AudioTransport) {
     guard let recording, proceed(recording) else { return }
-    let outcome = Self.captureInterruptionOutcome(
+    let outcome = CaptureInterruptionOutcome.decide(
       phase: state, head: hud.model.head, tentative: hud.model.tentative, tail: hud.model.tail)
     switch outcome {
     case .insert, .giveUp:

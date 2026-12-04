@@ -34,4 +34,29 @@ struct CaptureInterruptionTests {
     let late = interruption.decide(generation: generation, current: nil)
     #expect(!late, "a late notification interrupted a recording that already ended")
   }
+
+  @Test("入力デバイスが変わったら、録音中は表示中の本文を挿入経路へ渡す")
+  func captureInterruptionHandsVisibleTextToTheInsertionPath() {
+    #expect(
+      CaptureInterruptionOutcome.decide(
+        phase: .recording, head: "きょうは", tentative: "いい天気", tail: "メモ")
+        == .insert("きょうはいい天気メモ"),
+      "the visible text was not handed to the insertion path")
+    #expect(
+      CaptureInterruptionOutcome.decide(phase: .recording, head: "", tentative: "", tail: "")
+        == .giveUp,
+      "an empty screen did not give up")
+    #expect(
+      CaptureInterruptionOutcome.decide(
+        phase: .starting, head: "", tentative: "", tail: "") == .abortStart,
+      "a device change while starting did not abort the start")
+    #expect(
+      CaptureInterruptionOutcome.decide(
+        phase: .finishing, head: "きょうは", tentative: "", tail: "") == .ignore,
+      "a device change while finishing interrupted the running insertion")
+    #expect(
+      CaptureInterruptionOutcome.decide(phase: .idle, head: "", tentative: "", tail: "")
+        == .ignore,
+      "a device change while idle started a recording teardown")
+  }
 }
