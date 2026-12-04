@@ -73,10 +73,22 @@ final class HotkeyMonitor {
   var toggleChord: KeyChord = .commandShiftSpace
   /// パレットのキー。同上。
   var paletteChord: KeyChord = .controlP
-  /// 押している間だけ録音するキー。nil は使わない。開始前の判定待ちは変更で捨て、開始済みの回は元のキーで離せる。
-  var holdKey: HoldKey? {
-    didSet { if holdKey != oldValue, !holdGesture.isHolding { holdGesture.interrupt() } }
+  /// 押している間だけ録音するショートカット。nil は使わない。開始前の判定待ちは変更で捨て、開始済みの回は元のキーで離せる。
+  var hold: HoldShortcut? {
+    didSet { if hold != oldValue, !holdGesture.isHolding { holdGesture.interrupt() } }
   }
+  private var holdKey: HoldKey? {
+    if case .modifier(let key) = hold { return key }
+    return nil
+  }
+  /// 押下を受けた組み合わせ。離すまで同じキーの入力を飲む（修飾キーを先に離しても文字を打たせない）。
+  /// 押している間に設定が変わっても、離したことと Esc の照合はこの組み合わせで見る。
+  private var heldChord: HotkeyBinding?
+  /// その押下で録音を始めたか。始めた回だけ、離したときに確定へ回す。
+  private var chordBegan = false
+  /// 組み合わせのキーは離したが、修飾キーはまだ押している。修飾キーも離した時点で確定する
+  /// （⌃・⇧・⌥ を押したままだと貼り付けが打ち切られ、⌘・fn を押したままだと Enter が見送られるため）。
+  private var chordKeyReleased = false
   /// 押下を受けたキー。録音の開始で設定を読み直してキーが変わっても、離したことはこのキーで見る。
   private var pressedHoldKey: HoldKey?
   private var holdGesture = HoldGesture()
@@ -105,8 +117,8 @@ final class HotkeyMonitor {
   func start() throws {
     guard tap == nil else { return }
     let mask = CGEventMask(
-      1 << CGEventType.keyDown.rawValue | 1 << CGEventType.flagsChanged.rawValue
-        | 1 << Self.systemDefinedType)
+      1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue
+        | 1 << CGEventType.flagsChanged.rawValue | 1 << Self.systemDefinedType)
     let callback: CGEventTapCallBack = { _, type, event, userInfo in
       guard let userInfo else { return Unmanaged.passUnretained(event) }
       let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
@@ -151,13 +163,16 @@ final class HotkeyMonitor {
     voxLog(
       "hotkey toggle=\(toggleChord) key_code=\(toggleChord.keyCode) "
         + "palette=\(paletteChord) palette_key_code=\(paletteChord.keyCode) "
-        + "hold=\(holdKey?.rawValue ?? "-")")
+        + "hold=\(hold?.spec ?? "-")")
   }
 
   func stop() {
     // 止めた後は解放が届かないので、判定待ちを残さない（残るとタイマーだけで録音が始まる）。
     holdGesture = HoldGesture()
     pressedHoldKey = nil
+    heldChord = nil
+    chordBegan = false
+    chordKeyReleased = false
     mouseMonitors.forEach(NSEvent.removeMonitor)
     mouseMonitors = []
     guard let tap else { return }
@@ -176,14 +191,7 @@ final class HotkeyMonitor {
   private func handle(type: CGEventType, event: CGEvent) -> Bool {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-      // 止まっている間の出来事は届かない。押し続けていたかは分からないので開始前の判定待ちは捨て、
-      // 開始済みの回は実際のキーの状態で離したかを確かめ直す。離した時刻は分からないので、
-      // 話した本文を失わない確定の側に倒す。離した後から再開までの発話も本文に入りうる。
-      holdGesture.interrupt()
-      if let pressedHoldKey,
-        !pressedHoldKey.isPressed(flags: CGEventSource.flagsState(.combinedSessionState).rawValue) {
-        releaseHold(at: voxNowMilliseconds())
-      }
+      recoverAfterTapDisabled()
       return false
     }
     // 解放は設定画面が前にあっても取りこぼさない。押下の受け付けは handleFlagsChanged が止める。
@@ -193,12 +201,16 @@ final class HotkeyMonitor {
         at: Self.milliseconds(of: event))
       return false
     }
+    // Vox 自身が送った ⌘V・Return は判定に回さない（同じ組み合わせを登録していても貼り付けを止めない）。
+    if Self.isSynthetic(event) { return false }
+    if swallowHeldChordKey(type: type, event: event) { return true }
     if type.rawValue == Self.systemDefinedType {
       // fn + 音量キーなどの組み合わせ。入力機器の設定変更の通知などほかの種類では捨てない。出来事はそのまま渡す。
       if NSEvent(cgEvent: event)?.subtype.rawValue == Self.auxControlButtonsSubtype { holdGesture.interrupt() }
       return false
     }
     guard type == .keyDown, !isSuspended() else { return false }
+    if let consumed = handleChordKeyDown(event) { return consumed }
     holdGesture.interrupt()
 
     let now = voxNowMilliseconds()
@@ -221,6 +233,21 @@ final class HotkeyMonitor {
     return true
   }
 
+  /// 止まっている間の出来事は届かない。押し続けていたかは分からないので開始前の判定待ちは捨て、
+  /// 開始済みの回は実際のキーの状態で離したかを確かめ直す。離した時刻は分からないので、
+  /// 話した本文を失わない確定の側に倒す。離した後から再開までの発話も本文に入りうる。
+  private func recoverAfterTapDisabled() {
+    holdGesture.interrupt()
+    if let pressedHoldKey,
+      !pressedHoldKey.isPressed(flags: CGEventSource.flagsState(.combinedSessionState).rawValue) {
+      releaseHold(at: voxNowMilliseconds())
+    }
+    if let heldChord,
+      !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(heldChord.keyCode)) {
+      releaseChord(at: voxNowMilliseconds())
+    }
+  }
+
   /// 押したままの修飾で何にも一致しない Esc だけ、長押しのキーの修飾を除いて照合し直す（押したまま破棄できる）。
   /// 先に元の修飾で照合するのは、右⌘を `⌘⇧Space` などの⌘として使えるようにするため。
   private func decide(_ event: CGEvent) -> HotkeyDecision {
@@ -233,12 +260,81 @@ final class HotkeyMonitor {
         wantsEscape: self.wantsEscape())
     }
     let decision = check(event.flags)
-    guard decision == .pass, keyCode == Self.escapeKeyCode, holdGesture.isHolding, holdOwnsRecording(),
-      let pressedHoldKey
+    guard decision == .pass, keyCode == Self.escapeKeyCode, holdOwnsRecording(),
+      let stripped = holdStrippedFlags(event.flags)
     else { return decision }
     // 照合し直して採るのは破棄だけ。`ctrl+escape` などのトグルを、設定外の組み合わせで発火させない。
-    let stripped = CGEventFlags(rawValue: pressedHoldKey.strippingOwnModifier(from: event.flags.rawValue))
     return check(stripped) == .escape ? .escape : decision
+  }
+
+  /// 長押しで録音している間、押し続けているキーの分の修飾を除いた値。録音していなければ nil。
+  private func holdStrippedFlags(_ flags: CGEventFlags) -> CGEventFlags? {
+    if holdGesture.isHolding, let pressedHoldKey {
+      return CGEventFlags(rawValue: pressedHoldKey.strippingOwnModifier(from: flags.rawValue))
+    }
+    guard chordBegan, let chord = heldChord else { return nil }
+    var stripped = flags
+    if chord.command { stripped.remove(.maskCommand) }
+    if chord.shift { stripped.remove(.maskShift) }
+    if chord.control { stripped.remove(.maskControl) }
+    if chord.option { stripped.remove(.maskAlternate) }
+    return stripped
+  }
+
+  /// 組み合わせの押下。Vox 専用のキーなので閾値を待たずに始め、離すまで同じキーを飲む。nil は関係しない打鍵。
+  /// キーリピートからは追跡を始めない（先に押した文字キーに修飾キーを足した回の keyUp を奪わない）。
+  private func handleChordKeyDown(_ event: CGEvent) -> Bool? {
+    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+    guard heldChord == nil, event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
+      let chord = hold?.chord, chord.matches(keyCode: keyCode, flags: event.flags)
+    else { return nil }
+    heldChord = chord
+    chordKeyReleased = false
+    // トグルで始めた録音の途中などは、飲むだけで何も起こさない（前面アプリに文字を打たせない）。
+    guard wantsHold() else { return true }
+    // 前の長押しの解放で、この録音を確定させない。
+    holdGesture = HoldGesture()
+    chordBegan = true
+    let at = Self.milliseconds(of: event)
+    voxLog("hotkey hold_began at_ms=\(at) kind=chord")
+    emit(.holdBegan(atMilliseconds: at))
+    return true
+  }
+
+  /// 組み合わせの修飾キーと fn（`fn` + `F8` で押す配列）を離した時点で確定する。出来事のフラグではなく
+  /// ハードウェアの状態で見る。F キーの出来事には fn を押していなくても fn のフラグが付き、貼り付け後の
+  /// Enter もハードウェアの状態で修飾キーを見るため。
+  /// ハードウェアの状態への反映が出来事より遅れた回のため、離されていなければ 50ms 後に 1 回だけ見直す。
+  private func releaseChordIfDone(at: Double, retry: Bool = true) {
+    guard let heldChord else { return }
+    var watched: CGEventFlags = [.maskSecondaryFn]
+    if heldChord.command { watched.insert(.maskCommand) }
+    if heldChord.shift { watched.insert(.maskShift) }
+    if heldChord.control { watched.insert(.maskControl) }
+    if heldChord.option { watched.insert(.maskAlternate) }
+    guard CGEventSource.flagsState(.hidSystemState).isDisjoint(with: watched) else {
+      guard retry else { return }
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(50))
+        guard self.heldChord == heldChord, self.chordKeyReleased else { return }
+        self.releaseChordIfDone(at: at, retry: false)
+      }
+      return
+    }
+    releaseChord(at: at)
+  }
+
+  private func releaseChord(at: Double) {
+    heldChord = nil
+    chordKeyReleased = false
+    guard chordBegan else { return }
+    chordBegan = false
+    voxLog("hotkey hold_released at_ms=\(at) kind=chord")
+    emit(.holdEnded(atMilliseconds: at))
+  }
+
+  static func isSynthetic(_ event: CGEvent) -> Bool {
+    event.getIntegerValueField(.eventSourceUserData) == Injector.syntheticEventUserData
   }
 
   /// 出来事が起きた時刻（`systemUptime` と同じ基準）。tap の処理が遅れても、録音の開始時刻と比べられる。
@@ -246,8 +342,23 @@ final class HotkeyMonitor {
     NSEvent(cgEvent: event).map { $0.timestamp * 1_000 } ?? voxNowMilliseconds()
   }
 
+  /// 押し続けている組み合わせのキーは、設定画面が前にあっても飲み続け、解放を取りこぼさない。
+  /// キーを離した後（修飾キーの解放待ち）の押し直しは、同じ組み合わせなら押し続けとみなし、
+  /// それ以外は通常の打鍵としてほかのショートカットに渡す。
+  private func swallowHeldChordKey(type: CGEventType, event: CGEvent) -> Bool {
+    let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+    guard let heldChord, type == .keyDown || type == .keyUp, keyCode == heldChord.keyCode else { return false }
+    if chordKeyReleased, !(type == .keyDown && heldChord.matches(keyCode: keyCode, flags: event.flags)) {
+      return false
+    }
+    chordKeyReleased = type == .keyUp
+    if chordKeyReleased { releaseChordIfDone(at: Self.milliseconds(of: event)) }
+    return true
+  }
+
   /// ほかの修飾キーの変化は組み合わせの途中とみなす。
   private func handleFlagsChanged(keyCode: Int64, flags: UInt64, at: Double) {
+    if chordKeyReleased { releaseChordIfDone(at: at) }
     if let pressedHoldKey {
       // ほかの修飾キーの出来事でも離したかを確かめる。認証画面などで解放だけが届かなかった回を終える。
       if !pressedHoldKey.isPressed(flags: flags) {
@@ -275,6 +386,8 @@ final class HotkeyMonitor {
       }
       let at = voxNowMilliseconds()
       guard self.holdGesture.check(at: at) == .begin else { return }
+      // 前の組み合わせの解放で、この録音を確定させない。
+      self.chordBegan = false
       voxLog("hotkey hold_began at_ms=\(at)")
       self.emit(.holdBegan(atMilliseconds: at))
     }

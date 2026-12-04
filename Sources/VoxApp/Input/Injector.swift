@@ -227,6 +227,7 @@ final class Injector: NSObject, NSPasteboardTypeOwner, @unchecked Sendable {
       preparation.error = "cg_event_source_unavailable"
       return preparation
     }
+    source.userData = Self.syntheticEventUserData
     let keyCode = Self.pasteKeyCode()
     preparation.keyCode = keyCode
     preparation.down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
@@ -466,9 +467,13 @@ final class Injector: NSObject, NSPasteboardTypeOwner, @unchecked Sendable {
     return names.isEmpty ? "none" : names.joined(separator: ",")
   }
 
+  /// Vox が送るキー入力の目印。HotkeyMonitor はこの値の入力をショートカットの判定に回さない。
+  static let syntheticEventUserData: Int64 = 0x566F_7850
+
   private static func postReturn() -> Bool {
-    guard let source = CGEventSource(stateID: .privateState),
-      let down = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
+    guard let source = CGEventSource(stateID: .privateState) else { return false }
+    source.userData = syntheticEventUserData
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true),
       let up = CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)
     else { return false }
     down.flags = []

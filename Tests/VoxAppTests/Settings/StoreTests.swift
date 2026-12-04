@@ -39,17 +39,19 @@ struct SettingsStoreTests {
     let (root, store) = fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let model = SettingsModel(store: store, defaults: .standard)
-    #expect(model.holdKey == nil)
-    model.holdKey = .rightOption
+    #expect(model.holdKey.isEmpty)
+    model.holdKey = "opt+space"
     #expect(model.save())
-    #expect(try store.load().holdKey == .rightOption)
+    #expect(try store.load().holdKey == "opt+space")
     let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
     var delivered: HotkeyConfiguration?
     controller.onConfigurationChange = { delivered = $0 }
     controller.reload()
-    #expect(delivered?.hold == .rightOption)
+    #expect(delivered?.hold == .chord(try HotkeyBinding.parse("opt+space")))
+    model.holdKey = "cmd+shift+space"
+    #expect(!model.save(), "the recording key was saved as the hold key too")
     model.resetDraft()
-    #expect(model.holdKey == nil)
+    #expect(model.holdKey.isEmpty)
     #expect(model.save())
     #expect(try store.load().holdKey == nil)
   }

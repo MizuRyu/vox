@@ -114,26 +114,54 @@ struct HoldKeyTests {
     #expect(gesture.check(at: 200 + HoldGesture.thresholdMilliseconds) == .begin)
   }
 
-  @Test("hold_key decodes as optional and rejects unknown keys")
+  @Test("hold_key reads modifier names saved by earlier versions and chords, and rejects the rest")
   func holdKeyDecoding() throws {
     let missing = try JSONDecoder().decode(
       HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(try missing.resolved(defaults: .standard).hold == nil, "hold enabled by default")
     let saved = try JSONDecoder().decode(
       HotkeySettings.self, from: Data("{\"schema_version\":1,\"hold_key\":\"right_cmd\"}".utf8))
-    #expect(try saved.resolved(defaults: .standard).hold == .rightCommand)
-    #expect(throws: (any Error).self) {
-      _ = try JSONDecoder().decode(
-        HotkeySettings.self, from: Data("{\"schema_version\":1,\"hold_key\":\"caps\"}".utf8))
+    #expect(try saved.resolved(defaults: .standard).hold == .modifier(.rightCommand))
+    let chord = try HotkeySettings(holdKey: "opt+space").resolved(defaults: .standard)
+    #expect(chord.hold == .chord(try HotkeyBinding.parse("opt+space")))
+    #expect(try HotkeySettings(holdKey: "f8").resolved(defaults: .standard).hold?.label == "F8")
+    for value in ["caps", "a", "space", "shift+a", "ctrl+escape"] {
+      #expect(throws: (any Error).self, "\(value) を受理した") {
+        _ = try HotkeySettings(holdKey: value).resolved(defaults: .standard)
+      }
     }
+  }
+
+  @Test("a hold chord cannot reuse the recording or file search key")
+  func holdChordMustBeUnique() {
+    #expect(throws: HotkeySettingsError.self) {
+      _ = try HotkeySettings(holdKey: "cmd+shift+space").resolved(defaults: .standard)
+    }
+    #expect(throws: HotkeySettingsError.self) {
+      _ = try HotkeySettings(toggleKey: "ctrl+k", holdKey: "ctrl+p").resolved(defaults: .standard)
+    }
+  }
+
+  @Test("every modifier key is found by its key code and told apart from the other side")
+  func everyModifierKey() {
+    #expect(HoldKey.allCases.count == 9)
+    for key in HoldKey.allCases {
+      #expect(HoldKey(keyCode: key.keyCode) == key, "\(key) の key code が重なる")
+    }
+    #expect(HoldKey(keyCode: 0) == nil)
+    #expect(HoldKey.leftCommand.isPressedAlone(flags: command | leftCommand))
+    #expect(!HoldKey.leftCommand.isPressed(flags: command | rightCommand))
+    #expect(HoldKey.leftShift.isPressedAlone(flags: shift | 0x02))
+    #expect(!HoldKey.rightShift.isPressedAlone(flags: shift | 0x04 | 0x02), "both shifts")
+    #expect(HoldKey.leftOption.strippingOwnModifier(from: option | leftOption | shift) == shift)
   }
 
   @Test("hold_key round-trips and is omitted when unused")
   func holdKeyEncoding() throws {
-    let encoded = try JSONEncoder().encode(HotkeySettings(holdKey: .function))
+    let encoded = try JSONEncoder().encode(HotkeySettings(holdKey: "fn"))
     #expect(String(bytes: encoded, encoding: .utf8)?.contains("\"hold_key\":\"fn\"") == true)
     let decoded = try JSONDecoder().decode(HotkeySettings.self, from: encoded)
-    #expect(decoded.holdKey == .function)
+    #expect(decoded.holdKey == "fn")
     let unused = try JSONEncoder().encode(HotkeySettings())
     #expect(String(bytes: unused, encoding: .utf8)?.contains("hold_key") == false)
   }

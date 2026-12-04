@@ -73,4 +73,14 @@ struct HotkeyDecisionTests {
         .flatMap(NSEvent.init(cgEvent:)))
     #expect(!HotkeyMonitor.isUserPointerInput(still), "移動量のないスクロールで判定待ちを捨てた")
   }
+
+  @Test("Vox が送る ⌘V は目印で見分け、同じ組み合わせの打鍵とは区別する")
+  func syntheticPasteIsRecognized() throws {
+    let source = try #require(CGEventSource(stateID: .privateState))
+    source.userData = Injector.syntheticEventUserData
+    let synthetic = try #require(CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true))
+    #expect(HotkeyMonitor.isSynthetic(synthetic), "Vox の貼り付けを利用者の打鍵として扱った")
+    let typed = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true))
+    #expect(!HotkeyMonitor.isSynthetic(typed), "利用者の打鍵を Vox の貼り付けとして扱った")
+  }
 }

@@ -270,18 +270,23 @@ public struct SettingsView: View {
     HStack(spacing: 16) {
       VStack(alignment: .leading, spacing: 4) {
         Text("押している間だけ録音").font(.body.weight(.medium))
-        Text("キーを押し続けると録音し、離すと確定します。")
+        Text("キーを押し続けると録音し、離すと確定します。組み合わせのほか、⌃や右⌘などを1つだけ押して離しても登録できます。")
           .font(.caption).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
       Spacer(minLength: 8)
-      Picker("押している間だけ録音", selection: $model.holdKey) {
-        Text("使わない").tag(HoldKey?.none)
-        ForEach(HoldKey.allCases, id: \.self) { key in
-          Text(key.label).tag(HoldKey?.some(key))
+      VStack(alignment: .trailing, spacing: 4) {
+        ShortcutRecorder(
+          value: $model.holdKey, override: nil, label: "押している間だけ録音", kind: .hold
+        ) { error in
+          model.errorMessage = error
+          model.savedMessage = nil
         }
+        .frame(width: 152, height: 30)
+        Button("使わない") { model.holdKey = "" }
+          .controlSize(.small)
+          .disabled(model.holdKey.isEmpty)
       }
-      .labelsHidden()
-      .frame(width: 152)
       .disabled(model.loadFailed)
     }
   }
@@ -295,7 +300,7 @@ public struct SettingsView: View {
         Text(detail).font(.caption).foregroundStyle(.secondary)
       }
       Spacer(minLength: 8)
-      ShortcutRecorder(value: value, override: override, label: title) { error in
+      ShortcutRecorder(value: value, override: override, label: title, kind: .press) { error in
         model.errorMessage = error
         model.savedMessage = nil
       }
@@ -420,10 +425,17 @@ private struct DictionaryCell: View {
   }
 }
 
+/// 録音・ファイル検索は組み合わせだけ、押している間だけ録音は修飾キー単独も受け付ける（ADR-039）。
+private enum ShortcutKind {
+  case press
+  case hold
+}
+
 private struct ShortcutRecorder: NSViewRepresentable {
   @Binding var value: String
   let override: String?
   let label: String
+  let kind: ShortcutKind
   let onError: (String?) -> Void
 
   func makeNSView(context: Context) -> ShortcutRecorderButton {
@@ -435,6 +447,7 @@ private struct ShortcutRecorder: NSViewRepresentable {
 
   func updateNSView(_ button: ShortcutRecorderButton, context: Context) {
     button.value = override ?? value
+    button.kind = kind
     button.isEnabled = context.environment.isEnabled
     button.setAccessibilityLabel(label + "のショートカット")
     button.onChange = { value = $0 }
@@ -445,9 +458,14 @@ private struct ShortcutRecorder: NSViewRepresentable {
 
 private final class ShortcutRecorderButton: NSButton {
   var value = ""
+  var kind = ShortcutKind.press
   var onChange: ((String) -> Void)?
   var onError: ((String?) -> Void)?
   private var recording = false
+  /// 修飾キーを 1 つだけ押している間のキーコード。ほかのキーが加わったら捨てる。
+  private var loneModifier: Int64?
+  /// 修飾キーをすべて離すまで、単独の登録を受け付けない（組み合わせの登録に失敗した直後など）。
+  private var keyPressedSinceClear = false
   override var acceptsFirstResponder: Bool { true }
 
   override init(frame frameRect: NSRect) {
@@ -461,13 +479,48 @@ private final class ShortcutRecorderButton: NSButton {
   @objc private func beginRecording() {
     guard isEnabled, window?.makeFirstResponder(self) == true else { return }
     recording = true
+    loneModifier = nil
+    keyPressedSinceClear = false
     onError?(nil)
     refreshTitle()
   }
 
   func refreshTitle() {
-    title = recording ? "キーを押す" : ((try? HotkeyBinding.parse(value).label) ?? value)
+    title = recording ? "キーを押す" : displayedValue
     setAccessibilityValue(title)
+  }
+
+  private var displayedValue: String {
+    switch kind {
+    case .press: (try? HotkeyBinding.parse(value).label) ?? value
+    case .hold: value.isEmpty ? "使わない" : ((try? HoldShortcut.parse(value).label) ?? value)
+    }
+  }
+
+  private func record(_ spec: String) {
+    value = spec
+    recording = false
+    loneModifier = nil
+    onChange?(value)
+    onError?(nil)
+    refreshTitle()
+  }
+
+  /// 修飾キーを 1 つだけ押して離したら、そのキーを登録する。押している間にほかのキーが加われば組み合わせとして扱う。
+  override func flagsChanged(with event: NSEvent) {
+    guard recording, kind == .hold else { return super.flagsChanged(with: event) }
+    let keyCode = Int64(event.keyCode)
+    let modifiers: [NSEvent.ModifierFlags] = [.command, .shift, .control, .option, .function]
+    let held = modifiers.filter { event.modifierFlags.contains($0) }.count
+    if held == 0 {
+      if let loneModifier, loneModifier == keyCode, !keyPressedSinceClear, let key = HoldKey(keyCode: keyCode) {
+        record(key.rawValue)
+      }
+      loneModifier = nil
+      keyPressedSinceClear = false
+    } else {
+      loneModifier = loneModifier == nil && held == 1 && !keyPressedSinceClear ? keyCode : nil
+    }
   }
 
   override func resignFirstResponder() -> Bool {
@@ -482,12 +535,21 @@ private final class ShortcutRecorderButton: NSButton {
     return true
   }
 
+  /// 修飾キーを押していない状態でキーを離したら、次の修飾キー単独の登録を受け付ける。
+  override func keyUp(with event: NSEvent) {
+    guard recording else { return super.keyUp(with: event) }
+    let modifiers: NSEvent.ModifierFlags = [.command, .shift, .control, .option, .function]
+    if event.modifierFlags.isDisjoint(with: modifiers) { keyPressedSinceClear = false }
+  }
+
   override func keyDown(with event: NSEvent) {
     guard recording else {
       super.keyDown(with: event)
       return
     }
     guard !event.isARepeat else { return }
+    loneModifier = nil
+    keyPressedSinceClear = true
     if event.keyCode == 53 {
       recording = false
       refreshTitle()
@@ -499,11 +561,7 @@ private final class ShortcutRecorderButton: NSButton {
         keyCode: Int64(event.keyCode),
         command: flags.contains(.command), shift: flags.contains(.shift),
         control: flags.contains(.control), option: flags.contains(.option))
-      value = binding.spec
-      recording = false
-      onChange?(value)
-      onError?(nil)
-      refreshTitle()
+      record(binding.spec)
     } catch {
       onError?(error.localizedDescription)
     }

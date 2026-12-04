@@ -12,7 +12,7 @@ public enum HotkeySettingsError: Error, LocalizedError {
     switch self {
     case .invalidShortcut(let value): "ショートカット「\(value)」を認識できません。"
     case .modifierRequired: "⌘・⌃・⌥のいずれかと組み合わせてください。F1〜F12は単独でも使えます。"
-    case .duplicateShortcuts: "録音とファイル検索に同じキーは使えません。別のキーにしてください。"
+    case .duplicateShortcuts: "録音・ファイル検索・押している間だけ録音に同じキーは使えません。別のキーにしてください。"
     case .unsupportedVersion: "新しい形式の設定ファイルです。新しいバージョンのvoxで開いてください。"
     case .unreadableFile: "設定ファイルを読み込めません。ファイルを確認してから再読み込みしてください。"
     case .changedOnDisk: "設定がほかの画面で変更されました。「再読み込み」してから保存してください。"
@@ -23,11 +23,11 @@ public enum HotkeySettingsError: Error, LocalizedError {
 public struct HotkeyConfiguration: Equatable, Sendable {
   public let toggle: HotkeyBinding
   public let palette: HotkeyBinding
-  /// ADR-037。nil は長押しの録音を使わない。
-  public let hold: HoldKey?
+  /// ADR-037 / 039。nil は長押しの録音を使わない。
+  public let hold: HoldShortcut?
   public static let standard = Self(toggle: .commandShiftSpace, palette: .controlP)
 
-  public init(toggle: HotkeyBinding, palette: HotkeyBinding, hold: HoldKey? = nil) {
+  public init(toggle: HotkeyBinding, palette: HotkeyBinding, hold: HoldShortcut? = nil) {
     self.toggle = toggle
     self.palette = palette
     self.hold = hold
@@ -60,8 +60,8 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   public var schemaVersion: Int = 1
   public var toggleKey: String?
   public var paletteKey: String?
-  /// ADR-037。押している間だけ録音するキー。nil は使わない。
-  public var holdKey: HoldKey?
+  /// ADR-037 / 039。押している間だけ録音するキー（修飾キー名か組み合わせ）。nil は使わない。
+  public var holdKey: String?
   public var autoEnterEnabled: Bool
   public var autoEnterUnverified: Bool
   public var voiceProcessingEnabled: Bool
@@ -75,7 +75,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   public var keepTextOnClipboard: Bool
 
   public init(
-    toggleKey: String? = nil, paletteKey: String? = nil, holdKey: HoldKey? = nil,
+    toggleKey: String? = nil, paletteKey: String? = nil, holdKey: String? = nil,
     autoEnterEnabled: Bool = false, autoEnterUnverified: Bool = false,
     voiceProcessingEnabled: Bool = false, microphoneInput: MicrophoneInput = .automatic,
     speechEngine: SpeechEngine = .haas, externalControlEnabled: Bool = false,
@@ -121,7 +121,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
     toggleKey = try container.decodeIfPresent(String.self, forKey: .toggleKey)
     paletteKey = try container.decodeIfPresent(String.self, forKey: .paletteKey)
-    holdKey = try container.decodeIfPresent(HoldKey.self, forKey: .holdKey)
+    holdKey = try container.decodeIfPresent(String.self, forKey: .holdKey)
     autoEnterEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoEnterEnabled) ?? false
     let legacy = try decoder.container(keyedBy: LegacyKeys.self)
     let migrated = (try? legacy.decodeIfPresent(String.self, forKey: .autoEnterMode)) == "after_paste"
@@ -148,6 +148,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
       try HotkeyBinding.parse(toggleKey) == HotkeyBinding.parse(paletteKey) {
       throw HotkeySettingsError.duplicateShortcuts
     }
+    if let holdKey { _ = try HoldShortcut.parse(holdKey) }
   }
 
   public func resolved(
@@ -160,7 +161,11 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     try toggle.validateForSettings()
     try palette.validateForSettings()
     guard toggle != palette else { throw HotkeySettingsError.duplicateShortcuts }
-    return HotkeyConfiguration(toggle: toggle, palette: palette, hold: holdKey)
+    let hold = try holdKey.map(HoldShortcut.parse)
+    if let chord = hold?.chord, chord == toggle || chord == palette {
+      throw HotkeySettingsError.duplicateShortcuts
+    }
+    return HotkeyConfiguration(toggle: toggle, palette: palette, hold: hold)
   }
 }
 

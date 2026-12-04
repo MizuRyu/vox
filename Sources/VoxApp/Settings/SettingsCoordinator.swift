@@ -29,7 +29,7 @@ final class SettingsCoordinator {
       VoxConfig.paletteChord = configuration.palette
       hotkeys.toggleChord = configuration.toggle
       hotkeys.paletteChord = configuration.palette
-      hotkeys.holdKey = configuration.hold
+      hotkeys.hold = configuration.hold
       hud.model.toggleShortcutLabel = configuration.toggle.label
       updateStandby()
     }
@@ -44,7 +44,7 @@ final class SettingsCoordinator {
     }
     hud.model.onSettings = { [weak self] in self?.controller.show() }
     hud.model.toggleShortcutLabel = controller.activeConfiguration.toggle.label
-    hotkeys.holdKey = controller.activeConfiguration.hold
+    hotkeys.hold = controller.activeConfiguration.hold
     // The settings window receives captured shortcuts before they can start/finish recording.
     hotkeys.isSuspended = { [weak self] in self?.controller.isKeyWindow == true }
   }
