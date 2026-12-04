@@ -33,9 +33,13 @@
       # チェックを外す。fsspec は huggingface-hub の依存で、JSUT の取得
       # (benchmarks/scripts/prepare_jsut.py の hf_hub_download) に必要なので外せない。
       # 実害のある壊れ方ではなく flaky test なので doCheck の無効化で対処する。
+      # httpcore2 (huggingface-hub の依存) も test_h2_timeout_during_{request,response}[trio] が
+      # 10ms の move_on_after に依存して負荷次第で落ち、開発シェルが組めなくなる。
+      # 撤去条件: 下の行を消して `nix develop -c true` が binary cache なしで 3 回続けて通ること。
       python = pkgs.python312.override {
         packageOverrides = _final: prev: {
           fsspec = prev.fsspec.overridePythonAttrs (_: { doCheck = false; });
+          httpcore2 = prev.httpcore2.overridePythonAttrs (_: { doCheck = false; });
         };
       };
 
