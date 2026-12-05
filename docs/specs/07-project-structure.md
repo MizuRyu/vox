@@ -72,7 +72,7 @@ images/                  README の画面例（合成データ）と再生成の
 | Hud/ | HudPanel.swift, VoxHudSupport/HudTranscript.swift |
 | Palette/ | PalettePanel.swift, PaletteView.swift, PaletteTargetResolver.swift, ZedWorkspaceReader.swift, FileIndexer.swift |
 | Settings/ | VoxSettingsSupport/*（SettingsView, SettingsController, SettingsModel, SettingsStore, SettingsStartup, MicrophoneDevices） |
-| Resident/ | StatusItemController.swift, AppControlsWindow.swift, LoginItemService.swift, AppInstanceLock.swift |
+| Resident/ | StatusItemController.swift, AppControlsWindow.swift, LoginItemService.swift, AppInstanceLock.swift, ExecutableIntegrityMonitor.swift |
 | Support/ | Shell.swift, AppLogRouter.swift, Metrics.swift, History.swift, AttachmentStore.swift |
 | Launch/ | main.swift の引数解釈（`VoxOptions`, `parseOptions`, usage）と起動手順 |
 
@@ -86,7 +86,7 @@ images/                  README の画面例（合成データ）と再生成の
 | Injection/ | InjectionSafety, AutoEnter, TerminalAutoEnter, ActivationPolicy |
 | Palette/ | PaletteTarget（方式の選択と ps の解釈）, ZedWorkspace, FolderHistory, PaletteSigil, FileIndex, FileTree, FuzzyMatch, FilePathFormat, BoundedFileReader |
 | Settings/ | HotkeySettings, HotkeyBinding, SettingsPresentationState, SetupPermissions |
-| Resident/ | ResidentPolicy, StatusItemDiagnostics, ExternalCommand |
+| Resident/ | ResidentPolicy, StatusItemDiagnostics, ExternalCommand, ExecutableIntegrity |
 | Records/ | HistoryRecord, MetricsRecord, RecordingSidecar, RecordingRetention |
 | Process/ | ProcessRunner, MonotonicClock |
 

@@ -12,7 +12,6 @@
 //   T22 パレット表示中も音声供給は止めない。開いた時点の淡色だけ締め、差し込みは閉じる時点の末尾
 
 import AppKit
-import AVFoundation
 import Foundation
 import VoxCore
 
@@ -33,6 +32,9 @@ final class VoxController {
   private let dictionary = DictionaryStore.standard
 
   var onResidentPhaseChange: ((ResidentPhase, String?) -> Void)?
+  var verifyHotkeysReenable: (() async -> Bool)?
+  var performHotkeysTapEnable: ((() -> Void) -> Bool) = { action in action(); return true }
+  var onHotkeysReenableBlocked: (() -> Void)?
 
   private var state = State.idle {
     didSet {
@@ -69,12 +71,8 @@ final class VoxController {
       recording?.metrics?.firstResultMilliseconds = at
       hud.model.status = "録音中"
     }
-    lane.onPreparation = { [weak self] stage in
-      self?.hud.model.preparation = stage
-    }
-    lane.onCaptureInterrupted = { [weak self] transport in
-      self?.captureInterrupted(transport: transport)
-    }
+    lane.onPreparation = { [weak self] stage in self?.hud.model.preparation = stage }
+    lane.onCaptureInterrupted = { [weak self] transport in self?.captureInterrupted(transport: transport) }
     // T15。IME の変換中の esc は変換のキャンセル、⌃P は変換候補の操作。tap で飲まない。
     hotkeys.wantsEscape = { [weak self] in
       guard let self, !hud.model.isComposing else { return false }
@@ -87,9 +85,13 @@ final class VoxController {
     }
     hotkeys.wantsHold = { [weak self] in self?.state == .idle }
     hotkeys.holdOwnsRecording = { [weak self] in self?.recording?.finishesOnRelease == true }
-    hotkeys.onEvent = { [weak self] event in
-      self?.handle(event)
+    hotkeys.onEvent = { [weak self] event in self?.handle(event) }
+    hotkeys.verifyTapReenable = { [weak self] in
+      guard let self else { return false }
+      return await self.verifyHotkeysReenable?() ?? true
     }
+    hotkeys.performTapEnable = { [weak self] action in self?.performHotkeysTapEnable(action) ?? false }
+    hotkeys.onTapReenableBlocked = { [weak self] in self?.onHotkeysReenableBlocked?() }
     hotkeys.toggleChord = VoxConfig.toggleChord
     hotkeys.paletteChord = VoxConfig.paletteChord
     palette.finalizeSegment = { [weak self] in
@@ -99,9 +101,7 @@ final class VoxController {
       await lane.finalizeSegment(reason: .palette)
       recording.pauseCommit.markCommitted(at: requestedAt)
     }
-    palette.targetApplication = { [weak self] in
-      self?.recording?.target
-    }
+    palette.targetApplication = { [weak self] in self?.recording?.target }
     palette.onMetric = { [weak self] metric in self?.record(metric) }
     // T13。HUD のテキスト領域に打った sigil。shouldChangeTextIn からここに来る。
     // 開くのは 1 hop 遅らせる（テキストビューの変更処理の中でパネルを key にしない）。
@@ -116,6 +116,8 @@ final class VoxController {
     indexes.start()
   }
 
+  var isHotkeysRunning: Bool { hotkeys.isRunning }
+
   func enableHotkeys() throws {
     guard !isShuttingDown else { return }
     try hotkeys.start()
@@ -126,6 +128,11 @@ final class VoxController {
     guard state == .idle else { return }
     hotkeys.stop()
   }
+
+  /// 実行ファイル差し替えなど、イベントタップ維持自体が OS 入力を止めうる異常時に録音状態へ関わらず即座に外す。
+  func disableHotkeysImmediately() { hotkeys.stop() }
+  /// tap 再有効化が拒否されたとき、キー解放が届かなくなる長押し録音をその場で終える。
+  func finishActiveHoldOnHotkeyLoss() { releaseHold(at: voxNowMilliseconds()) }
 
   var residentPhase: ResidentPhase {
     switch state {
@@ -142,19 +149,27 @@ final class VoxController {
       bundleIdentifier: candidate?.bundleIdentifier) ? candidate : nil
   }
 
+  func takeMenuTarget() -> NSRunningApplication? {
+    defer { menuTargetApplication = nil }
+    return menuTargetApplication
+  }
+
   @discardableResult
   func performMenuPrimaryAction() -> Bool {
+    performMenuPrimaryAction(target: state == .idle ? takeMenuTarget() : nil)
+  }
+
+  @discardableResult
+  func performMenuPrimaryAction(target: NSRunningApplication?) -> Bool {
     switch state {
     case .idle:
-      guard let target = menuTargetApplication else { return false }
+      guard let target else { return false }
       begin(toggleOnMilliseconds: voxNowMilliseconds(), targetOverride: target)
-      self.menuTargetApplication = nil
       return true
     case .recording:
       finish(toggleOffMilliseconds: voxNowMilliseconds())
       return true
-    case .starting, .finishing:
-      return false
+    case .starting, .finishing: return false
     }
   }
 
@@ -780,18 +795,5 @@ extension VoxController {
       }
       await insertVisibleTranscript(recording, text: text, rawText: raw)
     }
-  }
-}
-
-/// マイク権限。プローブの ensureMicrophoneAccess と同じ手順。
-@MainActor
-func ensureMicrophoneAccess() async -> Bool {
-  switch AVCaptureDevice.authorizationStatus(for: .audio) {
-  case .authorized:
-    return true
-  case .notDetermined:
-    return await AVCaptureDevice.requestAccess(for: .audio)
-  default:
-    return false
   }
 }

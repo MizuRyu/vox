@@ -23,8 +23,15 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   private var statusItemController: StatusItemController?
   private var appControlsWindow: AppControlsWindow?
   private var instanceLock: AppInstanceLock?
+  private var integrityMonitor: ExecutableIntegrityMonitor?
   private var isTerminating = false
+  private var executableInvalidated = false
   private var permissionRequestInFlight = false
+  private var hotkeyEnableTask: Task<Void, Never>?
+  private var hotkeyEnableTaskID: UInt64 = 0
+  private var retryHotkeyEnableAfterCurrentTask = false
+  private var pendingMenuPrimaryActionTask: Task<Void, Never>?
+  private var pendingMenuPrimaryActionTaskID: UInt64 = 0
   private var controllerStarted = false
   private var lastSetupPermissions: SetupPermissions?
 
@@ -64,6 +71,17 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
       let historyWriter = HistoryWriter(path: historyPath)
       let controller = VoxController(metrics: writer, history: historyWriter, settings: settings)
       self.controller = controller
+      controller.verifyHotkeysReenable = { [weak self] in
+        guard let self else { return false }
+        return await self.verifyHotkeysReenable()
+      }
+      controller.performHotkeysTapEnable = { [weak self] action in
+        self?.performIfHotkeysAllowed(action) ?? false
+      }
+      controller.onHotkeysReenableBlocked = { [weak self] in
+        self?.handleHotkeysReenableBlocked()
+      }
+      startIntegrityMonitor()
       let status = StatusItemController()
       statusItemController = status
       let controls = AppControlsWindow()
@@ -130,10 +148,10 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
         NSApplication.shared.terminate(nil)
         return
       }
-      guard !self.isTerminating else { return }
+      guard !self.isTerminating, !self.executableInvalidated else { return }
       do {
         // Complete callback/settings wiring even if event-tap creation later fails.
-        // The checklist enables hotkeys after all required grants are confirmed.
+        // The checklist enables hotkeys after integrity and required grants are confirmed.
         try controller.start(enableHotkeys: false)
         self.controllerStarted = true
       } catch {
@@ -185,7 +203,110 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidBecomeActive(_ notification: Notification) {
+    integrityMonitor?.checkNow()
     refreshSetupPermissions(retryHotkeys: true)
+  }
+
+  private func startIntegrityMonitor() {
+    guard let executablePath = ExecutableIntegrityMonitor.currentExecutablePath() else {
+      if isBundled {
+        handleExecutableInvalidated(reason: .executableMissing)
+      } else {
+        voxLog("executable_integrity_monitor skipped reason=path_unavailable")
+      }
+      return
+    }
+    let monitor = ExecutableIntegrityMonitor(
+      executablePath: executablePath,
+      onInvalidated: { [weak self] reason in
+        self?.handleExecutableInvalidated(reason: reason)
+      },
+      onDeferred: { [weak self] in
+        self?.handleExecutableDeferred()
+      },
+      onRecovered: { [weak self] in
+        self?.refreshSetupPermissions(retryHotkeys: true)
+      })
+    integrityMonitor = monitor
+    monitor.start()
+  }
+
+  private func verifyHotkeysReady(requireMicrophone: Bool) async -> Bool {
+    guard !isTerminating, !executableInvalidated else { return false }
+    guard await checkPermissionsAsync(requireMicrophone: requireMicrophone),
+      !Task.isCancelled, !isTerminating, !executableInvalidated
+    else { return false }
+    if let integrityMonitor, !(await integrityMonitor.verifyNow()) { return false }
+    guard !Task.isCancelled, !isTerminating, !executableInvalidated,
+      integrityMonitor?.isHotkeysAllowed ?? true
+    else { return false }
+    // 整合性検証の間に権限が取り消された場合も見逃さず、直後に最新の整合性可否を再確認する。
+    guard await checkPermissionsAsync(requireMicrophone: requireMicrophone) else { return false }
+    return !Task.isCancelled && !isTerminating && !executableInvalidated
+      && (integrityMonitor?.isHotkeysAllowed ?? true)
+  }
+
+  private func checkPermissionsAsync(requireMicrophone: Bool) async -> Bool {
+    await Task.detached(priority: .userInitiated) {
+      if requireMicrophone {
+        return currentSetupPermissions().isComplete
+      }
+      return AXIsProcessTrusted() && CGPreflightListenEventAccess() && CGPreflightPostEventAccess()
+    }.value
+  }
+
+  private func verifyHotkeysReenable() async -> Bool {
+    await verifyHotkeysReady(requireMicrophone: false)
+  }
+
+  /// 整合性監視の状態ロックと同じ同期区間内でタップの作成・再有効化を実行する。
+  private func performIfHotkeysAllowed(_ action: () throws -> Void) rethrows -> Bool {
+    guard !isTerminating, !executableInvalidated else { return false }
+    guard let integrityMonitor else {
+      try action()
+      return true
+    }
+    return try integrityMonitor.performIfHotkeysAllowed {
+      try action()
+      return true
+    } ?? false
+  }
+
+  private func handleHotkeysReenableBlocked() {
+    guard !isTerminating, !executableInvalidated, integrityMonitor?.isValid ?? true else { return }
+    controller?.finishActiveHoldOnHotkeyLoss()
+    // 検証失敗と一時エラー回復通知が競合していた場合、回復済みならここで再登録を試行する。
+    refreshSetupPermissions(retryHotkeys: integrityMonitor?.isHotkeysAllowed ?? false)
+  }
+
+  private func handleExecutableDeferred() {
+    guard !isTerminating, !executableInvalidated, !(integrityMonitor?.isHotkeysAllowed ?? true) else {
+      return
+    }
+    cancelPendingHotkeyTasks()
+    controller?.disableHotkeysImmediately()
+    controller?.finishActiveHoldOnHotkeyLoss()
+  }
+
+  private func handleExecutableInvalidated(reason: ExecutableInvalidationReason) {
+    guard !executableInvalidated else { return }
+    executableInvalidated = true
+    cancelPendingHotkeyTasks()
+    // アクティブな CGEventTap を最優先で外し、WindowServer の入力拒否による硬直を防ぐ。
+    controller?.disableHotkeysImmediately()
+    voxLog("executable_invalidated reason=\(reason.logLabel) action=terminate")
+    guard !isTerminating else { return }
+    NSApplication.shared.terminate(nil)
+  }
+
+  private func cancelPendingHotkeyTasks() {
+    retryHotkeyEnableAfterCurrentTask = false
+    hotkeyEnableTaskID &+= 1
+    hotkeyEnableTask?.cancel()
+    hotkeyEnableTask = nil
+    pendingMenuPrimaryActionTaskID &+= 1
+    pendingMenuPrimaryActionTask?.cancel()
+    pendingMenuPrimaryActionTask = nil
   }
 
   private func showSetup() {
@@ -201,26 +322,68 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   }
 
   private func refreshSetupPermissions(retryHotkeys: Bool = false) {
-    guard !settingsOnly, !isTerminating else { return }
+    guard !settingsOnly, !isTerminating, !executableInvalidated else { return }
+    guard integrityMonitor?.isValid ?? true else { return }
     let snapshot = currentSetupPermissions()
     appControlsWindow?.updatePermissions(snapshot)
+    if !snapshot.isComplete { cancelPendingHotkeyTasks() }
     guard controllerStarted, !permissionRequestInFlight, let controller else { return }
     let changed = snapshot != lastSetupPermissions
     lastSetupPermissions = snapshot
     if snapshot.isComplete {
       guard changed || retryHotkeys else { return }
-      do {
-        try controller.enableHotkeys()
-        statusItemController?.update(phase: controller.residentPhase)
-        appControlsWindow?.update(phase: controller.residentPhase)
-      } catch {
-        statusItemController?.update(phase: .error, detail: "ショートカットを登録できませんでした。Voxを開き直してください")
-        appControlsWindow?.update(phase: .error, detail: "ショートカットを登録できませんでした。Voxを開き直してください")
+      enableHotkeysAfterVerification(controller: controller)
+    } else {
+      cancelPendingHotkeyTasks()
+      if !inputPermissionsReady {
+        controller.disableHotkeysImmediately()
+        controller.finishActiveHoldOnHotkeyLoss()
       }
-    } else if controller.residentPhase == .idle {
-      controller.disableHotkeysWhenIdle()
-      statusItemController?.update(phase: .permissionRequired)
-      appControlsWindow?.update(phase: .permissionRequired)
+      if controller.residentPhase == .idle {
+        controller.disableHotkeysWhenIdle()
+        statusItemController?.update(phase: .permissionRequired)
+        appControlsWindow?.update(phase: .permissionRequired)
+      }
+    }
+  }
+
+  private func enableHotkeysAfterVerification(controller: VoxController) {
+    if controller.isHotkeysRunning {
+      statusItemController?.update(phase: controller.residentPhase)
+      appControlsWindow?.update(phase: controller.residentPhase)
+      return
+    }
+    guard hotkeyEnableTask == nil else {
+      retryHotkeyEnableAfterCurrentTask = true
+      return
+    }
+    retryHotkeyEnableAfterCurrentTask = false
+    hotkeyEnableTaskID &+= 1
+    let taskID = hotkeyEnableTaskID
+    hotkeyEnableTask = Task { @MainActor [weak self, weak controller] in
+      defer {
+        if let self, self.hotkeyEnableTaskID == taskID {
+          self.hotkeyEnableTask = nil
+          let shouldRetry = self.retryHotkeyEnableAfterCurrentTask
+          self.retryHotkeyEnableAfterCurrentTask = false
+          if shouldRetry, let controller, !controller.isHotkeysRunning,
+            !self.isTerminating, !self.executableInvalidated {
+            self.refreshSetupPermissions(retryHotkeys: true)
+          }
+        }
+      }
+      guard let self, let controller else { return }
+      guard await self.verifyHotkeysReady(requireMicrophone: true),
+        !Task.isCancelled, self.hotkeyEnableTaskID == taskID
+      else { return }
+      do {
+        guard try self.performIfHotkeysAllowed({ try controller.enableHotkeys() }) else { return }
+        self.statusItemController?.update(phase: controller.residentPhase)
+        self.appControlsWindow?.update(phase: controller.residentPhase)
+      } catch {
+        self.statusItemController?.update(phase: .error, detail: "ショートカットを登録できませんでした。Voxを開き直してください")
+        self.appControlsWindow?.update(phase: .error, detail: "ショートカットを登録できませんでした。Voxを開き直してください")
+      }
     }
   }
 
@@ -285,7 +448,9 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   }
 
   private func requestPermissionsAndPerformPrimary(using controller: VoxController?) {
-    guard let controller, controllerStarted, !isTerminating, !permissionRequestInFlight else { return }
+    guard let controller, controllerStarted, !isTerminating, !executableInvalidated,
+      integrityMonitor?.isValid ?? true, !permissionRequestInFlight
+    else { return }
     if ResidentPermissionPolicy.primaryAction(for: controller.residentPhase) == .performImmediately {
       _ = controller.performMenuPrimaryAction()
       return
@@ -294,22 +459,53 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
       showSetup()
       return
     }
-    do {
-      try controller.enableHotkeys()
-    } catch {
-      statusItemController?.update(phase: .error, detail: "ショートカットを登録できませんでした")
-      appControlsWindow?.update(phase: .error, detail: "ショートカットを登録できませんでした")
+    if controller.isHotkeysRunning {
+      if !controller.performMenuPrimaryAction() {
+        showMissingPasteTargetError()
+      }
       return
     }
-    if !controller.performMenuPrimaryAction() {
-      statusItemController?.update(phase: .error, detail: "貼り付け先のアプリを確認できませんでした")
-      appControlsWindow?.update(phase: .error, detail: "貼り付け先のアプリを確認できませんでした")
+    guard pendingMenuPrimaryActionTask == nil else { return }
+    guard let capturedTarget = controller.takeMenuTarget() else {
+      showMissingPasteTargetError()
+      return
     }
+    pendingMenuPrimaryActionTaskID &+= 1
+    let taskID = pendingMenuPrimaryActionTaskID
+    pendingMenuPrimaryActionTask = Task { @MainActor [weak self, weak controller] in
+      defer {
+        if self?.pendingMenuPrimaryActionTaskID == taskID { self?.pendingMenuPrimaryActionTask = nil }
+      }
+      guard let self, let controller else { return }
+      guard await self.verifyHotkeysReady(requireMicrophone: true),
+        !Task.isCancelled, self.pendingMenuPrimaryActionTaskID == taskID
+      else { return }
+      do {
+        guard try self.performIfHotkeysAllowed({ try controller.enableHotkeys() }) else { return }
+      } catch {
+        self.statusItemController?.update(phase: .error, detail: "ショートカットを登録できませんでした")
+        self.appControlsWindow?.update(phase: .error, detail: "ショートカットを登録できませんでした")
+        return
+      }
+      // 検証待ちの間に別経路で録音が始まっていたら、開始要求で他人の録音を確定させない。
+      guard controller.residentPhase == .idle else { return }
+      if !controller.performMenuPrimaryAction(target: capturedTarget) {
+        self.showMissingPasteTargetError()
+      }
+    }
+  }
+
+  private func showMissingPasteTargetError() {
+    statusItemController?.update(phase: .error, detail: "貼り付け先のアプリを確認できませんでした")
+    appControlsWindow?.update(phase: .error, detail: "貼り付け先のアプリを確認できませんでした")
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard !isTerminating else { return .terminateLater }
     isTerminating = true
+    cancelPendingHotkeyTasks()
+    integrityMonitor?.stop()
+    controller?.disableHotkeysImmediately()
     Task { @MainActor in
       await controller?.shutdown()
       sender.reply(toApplicationShouldTerminate: true)
@@ -325,6 +521,19 @@ func microphoneAuthorization() -> ResidentMicrophoneAuthorization {
   case .denied: .denied
   case .restricted: .restricted
   @unknown default: .unknown
+  }
+}
+
+/// マイク権限。プローブの ensureMicrophoneAccess と同じ手順。
+@MainActor
+func ensureMicrophoneAccess() async -> Bool {
+  switch AVCaptureDevice.authorizationStatus(for: .audio) {
+  case .authorized:
+    return true
+  case .notDetermined:
+    return await AVCaptureDevice.requestAccess(for: .audio)
+  default:
+    return false
   }
 }
 

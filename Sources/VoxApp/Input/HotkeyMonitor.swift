@@ -105,8 +105,21 @@ final class HotkeyMonitor {
   var wantsPalette: () -> Bool = { false }
 
   var isSuspended: () -> Bool = { false }
+  /// tap 無効化時にコールバック外で非同期検証し、再有効化してよいか返す。未設定なら許可。
+  var verifyTapReenable: (() async -> Bool)?
+  /// tap 再有効化を整合性ロックの同一区間内で実行するゲート。false なら再有効化を拒否する。
+  var performTapEnable: ((() -> Void) -> Bool)?
+  /// 再有効化を拒否して tap を止めた通知。権限表示の更新や長押し録音の終了に使う。
+  var onTapReenableBlocked: (() -> Void)?
 
+  /// tap が稼働中か。無効化通知を受けて復旧検証中の間は稼働中とみなさない。
+  var isRunning: Bool { tap != nil && tapRecoveryTask == nil }
   private var tap: CFMachPort?
+  /// tap の生成・停止ごとに進め、古い再有効化タスクの結果を捨てる。
+  private var tapGeneration: UInt64 = 0
+  /// tap の生成・停止・無効化通知ごとに進め、停止や無効化より前に積まれた未配送イベントを捨てる。
+  private var eventEmissionGeneration: UInt64 = 0
+  private var tapRecoveryTask: Task<Void, Never>?
   /// 長押しの判定待ちを、修飾キー + クリック・スクロール（複数選択、⌘ スクロールでの拡大など）で捨てるための受け身の監視。
   /// tap に入れないのは、クリックの配送を main thread の処理に待たせないため。global は他アプリ宛て、
   /// local は Vox 自身の画面宛てのクリックを受ける。
@@ -142,6 +155,10 @@ final class HotkeyMonitor {
       throw HotkeyError.tapCreationFailed
     }
     self.tap = tap
+    tapGeneration &+= 1
+    eventEmissionGeneration &+= 1
+    tapRecoveryTask?.cancel()
+    tapRecoveryTask = nil
 
     let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
     let runLoop = CFRunLoopGetCurrent()
@@ -167,6 +184,10 @@ final class HotkeyMonitor {
   }
 
   func stop() {
+    tapGeneration &+= 1
+    eventEmissionGeneration &+= 1
+    tapRecoveryTask?.cancel()
+    tapRecoveryTask = nil
     // 止めた後は解放が届かないので、判定待ちを残さない（残るとタイマーだけで録音が始まる）。
     holdGesture = HoldGesture()
     pressedHoldKey = nil
@@ -190,8 +211,7 @@ final class HotkeyMonitor {
   /// 戻り値 true でイベントを飲む（前面アプリに渡さない）。
   private func handle(type: CGEventType, event: CGEvent) -> Bool {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-      if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-      recoverAfterTapDisabled()
+      handleTapDisabledSignal(type: type)
       return false
     }
     // 解放は設定画面が前にあっても取りこぼさない。押下の受け付けは handleFlagsChanged が止める。
@@ -229,8 +249,58 @@ final class HotkeyMonitor {
     }
     // 録音の開始は AX で挿入先を捕まえる。tap の中で呼ぶと前面アプリが応答するまで
     // キーボード全体の配送が止まるので、次のホップに逃がす（A-2）。
-    Task { @MainActor in self.onEvent?(hotkeyEvent) }
+    emit(hotkeyEvent)
     return true
+  }
+
+  /// tap 無効化通知を同期的に受け、判定待ちと未配送イベントを無効化してから非同期復旧へ渡す。
+  func handleTapDisabledSignal(type: CGEventType) {
+    eventEmissionGeneration &+= 1
+    holdGesture.interrupt()
+    scheduleTapRecovery(type: type)
+  }
+
+  /// tap コールバック内では I/O・権限照会・ログ出力を行わず即復帰し、非同期で最新状態を検証する。
+  private func scheduleTapRecovery(type: CGEventType) {
+    guard tapRecoveryTask == nil else { return }
+    let generation = tapGeneration
+    tapRecoveryTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      _ = await self.recoverTapDisabled(type: type, generation: generation)
+    }
+  }
+
+  /// tap 無効化後の復旧判定。最新の整合性と権限が通った同じ世代の tap だけ再有効化する。
+  @discardableResult
+  func recoverTapDisabled(type: CGEventType, generation: UInt64? = nil) async -> Bool {
+    let expectedGeneration = generation ?? tapGeneration
+    defer {
+      if tapGeneration == expectedGeneration { tapRecoveryTask = nil }
+    }
+    let allowed = if let verifyTapReenable { await verifyTapReenable() } else { true }
+    guard !Task.isCancelled, tapGeneration == expectedGeneration else { return false }
+    guard allowed else {
+      blockTapReenable(type: type)
+      return false
+    }
+    let enabled = performTapEnable?({
+      if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+    }) ?? {
+      if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+      return true
+    }()
+    guard enabled else {
+      blockTapReenable(type: type)
+      return false
+    }
+    recoverAfterTapDisabled()
+    return true
+  }
+
+  private func blockTapReenable(type: CGEventType) {
+    voxLog("hotkey tap_reenable_blocked type=\(type.rawValue)")
+    stop()
+    onTapReenableBlocked?()
   }
 
   /// 止まっている間の出来事は届かない。押し続けていたかは分からないので開始前の判定待ちは捨て、
@@ -243,8 +313,10 @@ final class HotkeyMonitor {
       releaseHold(at: voxNowMilliseconds())
     }
     if let heldChord,
-      !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(heldChord.keyCode)) {
-      releaseChord(at: voxNowMilliseconds())
+      chordKeyReleased
+        || !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(heldChord.keyCode)) {
+      chordKeyReleased = true
+      releaseChordIfDone(at: voxNowMilliseconds())
     }
   }
 
@@ -420,8 +492,17 @@ final class HotkeyMonitor {
     emit(.holdEnded(atMilliseconds: at))
   }
 
-  private func emit(_ event: HotkeyEvent) {
-    Task { @MainActor in self.onEvent?(event) }
+  func emit(_ event: HotkeyEvent) {
+    // すでに開始済みの長押し録音を終わらせる解放通知は、tap 無効化・停止時にも破棄しない。
+    if case .holdEnded = event {
+      Task { @MainActor [weak self] in self?.onEvent?(event) }
+      return
+    }
+    let generation = eventEmissionGeneration
+    Task { @MainActor [weak self] in
+      guard let self, self.eventEmissionGeneration == generation else { return }
+      self.onEvent?(event)
+    }
   }
 
   /// 飲むかどうかと、何を起こすか。AX にもアプリ状態にも触らない（tap の中で決める分）。

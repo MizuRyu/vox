@@ -83,4 +83,56 @@ struct HotkeyDecisionTests {
     let typed = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true))
     #expect(!HotkeyMonitor.isSynthetic(typed), "利用者の打鍵を Vox の貼り付けとして扱った")
   }
+
+  @Test("tap 無効化時に非同期検証が false なら再有効化せず通知し、世代変更時は古い結果を捨てる")
+  func tapDisableRespectsReenableGuard() async {
+    let monitor = HotkeyMonitor()
+    var blockedCount = 0
+    monitor.verifyTapReenable = { false }
+    monitor.onTapReenableBlocked = { blockedCount += 1 }
+
+    let reenabled = await monitor.recoverTapDisabled(type: .tapDisabledByTimeout)
+    #expect(!reenabled, "検証が false なのに再有効化を許可した")
+    #expect(blockedCount == 1, "再有効化拒否の通知が届かなかった")
+
+    monitor.verifyTapReenable = { true }
+    let allowed = await monitor.recoverTapDisabled(type: .tapDisabledByTimeout)
+    #expect(allowed, "検証が true なのに再有効化を止めた")
+    #expect(blockedCount == 1, "再有効化許可時に拒否通知が出た")
+
+    // 検証中に stop() が走って世代が変わった場合は、古い許可結果を無視する。
+    monitor.verifyTapReenable = {
+      monitor.stop()
+      return true
+    }
+    let staleAllowed = await monitor.recoverTapDisabled(type: .tapDisabledByTimeout)
+    #expect(!staleAllowed, "世代が変わった後の古い検証結果で再有効化した")
+    #expect(blockedCount == 1)
+
+    // 検証は通過しても直列化ゲート（performTapEnable）が false を返したら再有効化を拒否して通知する。
+    monitor.verifyTapReenable = { true }
+    monitor.performTapEnable = { _ in false }
+    let gateBlocked = await monitor.recoverTapDisabled(type: .tapDisabledByTimeout)
+    #expect(!gateBlocked, "直列化ゲートが false なのに再有効化を許可した")
+    #expect(blockedCount == 2)
+  }
+
+  @Test("tap 無効化通知より前に投入された開始イベントは破棄し、解放イベントは配送する")
+  func tapDisableDropsPendingQueuedEvents() async {
+    let monitor = HotkeyMonitor()
+    var delivered: [HotkeyEvent] = []
+    monitor.onEvent = { delivered.append($0) }
+    monitor.verifyTapReenable = { false }
+
+    monitor.emit(.holdBegan(atMilliseconds: 100))
+    monitor.emit(.holdEnded(atMilliseconds: 200))
+    monitor.handleTapDisabledSignal(type: .tapDisabledByTimeout)
+    try? await Task.sleep(for: .milliseconds(30))
+    #expect(delivered.count == 1, "解放イベントだけが届くはず")
+    if case .holdEnded(let at) = delivered.first {
+      #expect(at == 200)
+    } else {
+      Issue.record("holdBegan が破棄されていないか、holdEnded が失われた")
+    }
+  }
 }

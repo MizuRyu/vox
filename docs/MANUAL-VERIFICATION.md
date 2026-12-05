@@ -582,6 +582,15 @@
 | **手順** | ディスプレイを1枚外す（または配置を変える）。`~/Library/Application Support/vox/logs/vox.log` を開く |
 | **期待結果** | `status_item_frames reason=screen_change` の行が1行増え、項目の矩形（`button=`）、可視性（`visible=`）、各画面の範囲（`screens=`）が残る。`on_screen` は矩形がどの画面とも重ならなければ `false`、矩形を取得できなければ `unknown` |
 
+### RES-07 起動中に実行ファイルを差し替えるとタップを止めて終了する
+
+| 項目 | 内容 |
+|---|---|
+| **前提** | Vox が起動してホットキーが有効になっている |
+| **手順** | Vox を終了せずにインストール先（`/Applications/Vox.app` 等）に対し、(1) 別ビルドの実行ファイルへ差し替える、(2) 別の回でバンドルを移動・削除する |
+| **期待結果** | いずれもキーボード・トラックパッドの入力が硬直せず、Vox が数秒以内に終了する。診断ログに (1) は `executable_invalidated reason=code_signature_invalid(-67034) action=terminate`（未署名ビルドなら `executable_changed`）、(2) は `executable_invalidated reason=executable_missing action=terminate`（または `code_signature_invalid`）が残る |
+| **自動化済み（一部）** | 監視と判定・tap非同期再有効化ガードの単体検査: `swift test --filter "ExecutableIntegrityTests\|ExecutableIntegrityMonitorTests\|tapDisableRespectsReenableGuard\|tapDisableDropsPendingQueuedEvents"`。実機のアクティブ `CGEventTap` と WindowServer の挙動は手動で確認する |
+
 ## EXT — ほかのアプリからの操作（ADR-022）
 
 ### EXT-01 設定がオフなら URL で録音が始まらない
