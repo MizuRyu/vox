@@ -152,6 +152,29 @@ awk '/^bundle:$/ { inside = 1; next }
      END { exit !found }' \
   "$project_root/justfile" || fail 'just bundle does not use the configured development identity'
 
+awk '/^release notes:$/ { inside = 1; next }
+     inside && /^[^ \t]/ { inside = 0 }
+     inside && /candidate: local-adhoc/ { found = 1 }
+     END { exit !found }' \
+  "$project_root/justfile" || fail 'just release does not reject ad-hoc candidates'
+
+missing_config_out="$temporary_root/release-missing-signing.out"
+release_fixture="$temporary_root/release-fixture"
+mkdir -p "$release_fixture"
+cp "$project_root/justfile" "$release_fixture/justfile"
+printf '1.0.0\n' >"$release_fixture/VERSION"
+touch "$temporary_root/release-notes.md"
+if (
+  cd "$release_fixture"
+  env -u VOX_SIGNING_IDENTITY \
+    VOX_DEVELOPMENT_SIGNING_CONFIG="$temporary_root/missing-development-signing-identity" \
+    just release "$temporary_root/release-notes.md"
+) >"$missing_config_out" 2>&1; then
+  fail 'just release succeeded without a signing identity'
+fi
+grep -Fq 'ad-hoc 署名のリリースは許可しません' "$missing_config_out" \
+  || fail 'just release did not explain missing signing identity rejection'
+
 prior_digest="$(shasum -a 256 "$development_app/Contents/Resources/BUILD-INFO.txt" | awk '{print $1}')"
 if VOX_TEST_IDENTITY_AVAILABLE=1 VOX_TEST_SIGNING_FAILURE=1 run_bundle \
   >"$temporary_root/signing-failure.out" 2>&1; then

@@ -43,7 +43,7 @@ bundle:
     set -euo pipefail
     app="dist/Vox-{{version}}.app"
     dmg="dist/Vox-{{version}}.dmg"
-    development_identity="${XDG_CONFIG_HOME:-$HOME/.config}/vox/development-signing-identity"
+    development_identity="${VOX_DEVELOPMENT_SIGNING_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/vox/development-signing-identity}"
     if [[ -n "${VOX_SIGNING_IDENTITY:-}" ]]; then
         printf '署名: Developer ID Application（公開配布向け）\n'
         # sign-app は入出力が別で、どちらも既存を置き換えない。
@@ -52,7 +52,7 @@ bundle:
         scripts/bundle-app --adhoc --output "$staging"
         scripts/sign-app "$staging" "$app"
         rm -rf "$staging"
-    elif [[ -f "$development_identity" ]]; then
+    elif [[ -e "$development_identity" || -L "$development_identity" ]]; then
         printf '署名: Apple Development（手元の更新。権限を引き継げる）\n'
         scripts/bundle-app --development --allow-dirty
     else
@@ -87,11 +87,20 @@ release notes:
     #!/usr/bin/env bash
     set -euo pipefail
     [[ -f "{{notes}}" ]] || { printf 'just release: リリースノートがありません: {{notes}}\n' >&2; exit 64; }
+    development_identity="${VOX_DEVELOPMENT_SIGNING_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/vox/development-signing-identity}"
+    if [[ -z "${VOX_SIGNING_IDENTITY:-}" ]] && [[ -L "$development_identity" || ! -f "$development_identity" ]]; then
+        printf 'just release: ad-hoc 署名のリリースは許可しません。VOX_SIGNING_IDENTITY または %s を設定してください。\n' "$development_identity" >&2
+        exit 64
+    fi
     git diff --quiet && git diff --cached --quiet || { printf 'just release: 作業ツリーがクリーンではありません\n' >&2; exit 1; }
     just verify
+    just bundle
+    if grep -Fqx 'candidate: local-adhoc' "dist/Vox-{{version}}.app/Contents/Resources/BUILD-INFO.txt"; then
+        printf 'just release: ad-hoc 署名の成果物はリリースできません。\n' >&2
+        exit 65
+    fi
     git tag -a "v{{version}}" -m "vox v{{version}}"
     git push origin main v{{version}}
-    just bundle
     gh release create v{{version}} \
         "dist/Vox-{{version}}.dmg" "dist/Vox-{{version}}.dmg.sha256" \
         --title "vox v{{version}}" --notes-file "{{notes}}"

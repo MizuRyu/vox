@@ -56,10 +56,10 @@ just install                     # 起動中なら「Vox を終了」→ 開き�
 | 状態 | 署名 | 用途 |
 |---|---|---|
 | `VOX_SIGNING_IDENTITY` あり | Developer ID Application（`scripts/sign-app`） | 公開配布。公証は `just notarize IN OUT`（`VOX_NOTARY_PROFILE` が必要、Apple へ送信する） |
-| なし・開発証明書を登録済み（`~/.config/vox/development-signing-identity`） | Apple Development | 手元の更新。権限（アクセシビリティ / 入力監視）を引き継げる |
-| どちらもなし | ad-hoc | 診断用。**更新のたびに権限を許可し直す必要がある** |
+| なし・開発証明書を登録済み（`~/.config/vox/development-signing-identity`） | Apple Development | 固定署名での更新・配布。権限（アクセシビリティ / 入力監視）を引き継げる |
+| どちらもなし | ad-hoc | 診断用のみ。`just release` は ad-hoc 署名を拒否する |
 
-公開 Release の dmg は Developer ID + 公証が前提。未署名で出す場合はノートに「初回起動時に quarantine 解除が必要」と書く。
+`just release` は署名設定（`VOX_SIGNING_IDENTITY` または `~/.config/vox/development-signing-identity`）が無い場合、および成果物が `local-adhoc` の場合に失敗する。手動手順でも ad-hoc 署名の DMG を Release へ上げない。公証なし（Apple Development）で出す場合はノートに `install.sh` による quarantine 解除手順を書く。
 
 アドホック候補はアプリと同梱ライブラリの両方を`--options 0`で署名する。Hardened Runtimeを付けるとTeam IDのないライブラリが読み込み時に拒否される。Apple DevelopmentとDeveloper IDでは同じ証明書で両方を署名し、Hardened Runtimeとライブラリ検証を維持する。`package-tests.sh`の合成ローダーによる実ロード検査も通す。
 証明書名・秘密鍵・notary profile の値はコマンド引数やファイルに書かず、環境変数から渡す。
