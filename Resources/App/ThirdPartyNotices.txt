@@ -1,5 +1,5 @@
-speech.cpp v0.10.0
-https://raw.githubusercontent.com/nyosegawa/speech.cpp/v0.10.0/LICENSE
+speech.cpp v0.14.0
+https://raw.githubusercontent.com/nyosegawa/speech.cpp/v0.14.0/LICENSE
 
 MIT License
 
@@ -74,6 +74,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Cohere Transcribe 2.0 and Cohere Transcribe 2.0 Nano (Cohere Labs)
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
 
 Haas-ja-v1.0-dialogue (dena-ai / third-intelligence)
 https://huggingface.co/dena-ai/Haas-ja-v1.0-dialogue/raw/8722f3f855b2d6a1327d46c2d8d3dfaa842b5890/LICENSE

@@ -21,7 +21,7 @@ Speak, clean it up, paste it as is. A local Japanese voice-input HUD for macOS.
 - **Type while you speak** — edit directly in the HUD. Typed text and new speech segments go at the caret, and recording never stops
 - **File search while speaking (`⌃P` / `@`)** — resolves the target repository from the frontmost editor or terminal and inserts a path into the text; recording continues during the search
 - **Commit in one paste** — press the recording key again to return to the app you started in and insert the whole committed text at once
-- **Runs locally** — uses Haas-ja-v1.0-dialogue Q4_K by default, with Apple available in settings. Only model downloads need a network connection
+- **Runs locally** — uses Haas-ja-v1.0-dialogue Q4_K by default, with Cohere Transcribe 2.0, Nano and Apple available in settings. Only model downloads need a network connection
 - **Filler removal** — rule-based removal of Japanese fillers before insertion; the raw text stays in the local history
 - **Optional auto-Enter** — sends Enter after pasting once the input field reads back as expected; a single setting decides whether it also sends where the field cannot be read
 
@@ -42,13 +42,13 @@ macOS 26 or later on Apple Silicon.
 
 ## Speech recognition model
 
-Vox defaults to Haas-ja-v1.0-dialogue Q4_K. Select Haas or Apple SpeechTranscriber (ja-JP) under speech recognition in settings. Changes apply to the next recording.
+Vox defaults to Haas-ja-v1.0-dialogue Q4_K. Select Haas, Cohere Transcribe 2.0 (2B Q4), Cohere Transcribe 2.0 Nano (Q4), or Apple SpeechTranscriber (ja-JP) under speech recognition in settings. Changes apply to the next recording.
 
 | Item | Detail |
 |---|---|
-| Where it runs | On device. Haas uses a local worker process; Apple is managed by the OS |
-| First run | Haas downloads and verifies its runtime and approximately 352MB Q4 weights. Apple downloads its Japanese model through the OS. Recognition then works offline |
-| Partial results | Haas re-recognizes every 500ms; Apple uses `.fastResults` for updates roughly once a second |
+| Where it runs | On device. Haas and Cohere share a local worker runtime; Apple is managed by the OS |
+| First run | Haas and Cohere download a shared runtime and the selected Q4 weights (352 MB for Haas, 1.22 GB for 2B or 267 MB for Nano). Apple downloads its Japanese model through the OS. Recognition then works offline |
+| Partial results | Haas and Cohere re-recognize every 500ms; Apple uses `.fastResults` for updates roughly once a second |
 | Network | Neither audio nor text leaves the machine |
 
 Why this engine was chosen, and the candidates compared (Parakeet, Whisper variants), are in [docs/specs/02-speech-engines.md](docs/specs/02-speech-engines.md) (Japanese).
@@ -114,7 +114,7 @@ Open settings from the menu bar item, the gear in the HUD, or `⌘,`. You can ch
 ## Limitations
 
 - Vox does not summarize or rephrase. It only removes fillers, adds question marks and punctuation, and applies dictionary replacements, all by fixed rules.
-- It does not fix every misrecognition. When the target is Orca, Zed, or a terminal, Haas gets up to 12 terms from the latest Claude / Codex conversation in the same folder as hints; Apple recognition cannot take vocabulary hints.
+- It does not fix every misrecognition. When the target is Orca, Zed, or a terminal, Haas gets up to 12 terms from the latest Claude / Codex conversation in the same folder as hints; Cohere and Apple receive no hints. Dictionary replacements apply to committed text for all four models.
 - The build is not Developer ID signed or notarized, so the quarantine attribute must be removed once.
 
 ## Development

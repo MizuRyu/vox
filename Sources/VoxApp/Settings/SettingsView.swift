@@ -93,10 +93,12 @@ public struct SettingsView: View {
             Divider()
             Picker("音声認識", selection: $model.speechEngine) {
               Text("Haas").tag(SpeechEngine.haas)
+              Text("Cohere Transcribe 2.0（2B）").tag(SpeechEngine.cohere2b)
+              Text("Cohere Transcribe 2.0 Nano（450M）").tag(SpeechEngine.cohereNano)
               Text("Apple").tag(SpeechEngine.apple)
             }
             .disabled(model.loadFailed)
-            Text("Haasは初回にモデルを取得します。音声はどちらもこのMacで認識し、外部には送りません。")
+            Text("選んだモデルを初回に取得します。音声はこのMacで認識し、外部には送りません。")
               .font(.caption).foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
 

@@ -9,24 +9,24 @@ import VoxCore
 @MainActor
 @Suite("Settings: 保存と編集")
 struct SettingsStoreTests {
-  @Test("旧設定はHaasを使い、Appleへの変更を保存して読み直せる")
-  func speechEngineSwitching() throws {
+  @Test("旧設定はHaasを使い、各モデルへの変更を保存して読み直せる", arguments: SpeechEngine.allCases)
+  func speechEngineSwitching(selected: SpeechEngine) throws {
     let (root, store) = fixture()
     defer { try? FileManager.default.removeItem(at: root) }
     let engine = try store.decode(Data("{\"schema_version\":1}".utf8)).speechEngine
     #expect(engine == .haas)
-    #expect(engine.modelIdentifier == "haas-v1.0-dialogue-q4_k-speech.cpp-0.10.0")
+    #expect(engine.modelIdentifier == "haas-v1.0-dialogue-q4_k-speech.cpp-0.14.0")
     #expect(throws: (any Error).self) {
       _ = try store.decode(Data("{\"schema_version\":1,\"speech_engine\":\"unknown\"}".utf8))
     }
     let model = SettingsModel(store: store, defaults: .standard)
-    model.speechEngine = .apple
+    model.speechEngine = selected
     model.recordingSaveEnabled = true
     #expect(model.save())
-    #expect(try store.load().speechEngine == .apple)
+    #expect(try store.load().speechEngine == selected)
     #expect(try store.load().recordingSaveEnabled)
     let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
-    #expect(controller.speechEngine == .apple)
+    #expect(controller.speechEngine == selected)
     model.resetDraft()
     #expect(model.speechEngine == .haas)
     #expect(model.save())

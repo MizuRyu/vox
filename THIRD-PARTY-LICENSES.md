@@ -1,16 +1,17 @@
 # Third-party licenses
 
-vox depends on the following third-party package. It is linked only into the
-benchmark harness (`vox-m0`), not into the `Vox` app, and it is not bundled in
-the distributed `.app` / `.dmg`. Its license is reproduced here because the
-source tree redistributes the dependency declaration and the harness builds
-against it.
+Vox bundles the speech.cpp shared library for voice activity detection. It downloads the matching worker, the selected recognition weights and the Silero VAD weights when needed. The app includes the runtime copyright and license notices in [ThirdPartyNotices.txt](Resources/App/ThirdPartyNotices.txt).
 
 | Component | Used by | License |
 | --- | --- | --- |
+| [speech.cpp v0.14.0](https://github.com/nyosegawa/speech.cpp/tree/v0.14.0) and ggml | Local recognition worker and bundled VAD library | MIT |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | Voice activity detection | MIT |
+| [Haas-ja-v1.0-dialogue](https://huggingface.co/dena-ai/Haas-ja-v1.0-dialogue) | Downloaded Q4_K weights | Apache-2.0 |
+| [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | Downloaded 2B Q4_K weights | Apache-2.0 |
+| [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | Downloaded Nano Q4_K weights | Apache-2.0 |
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.15.0 | `Sources/VoxM0` (benchmark only) | Apache-2.0 |
 
-## FluidAudio — Apache License 2.0
+## Apache License 2.0
 
 ```
                                  Apache License

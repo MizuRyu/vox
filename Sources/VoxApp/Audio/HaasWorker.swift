@@ -5,7 +5,7 @@ import VoxCore
 protocol HaasTranscribing: Sendable {
   func prepare(keywords: String, cachedOnly: Bool, onProgress: @Sendable (SpeechPreparationStage) async -> Void) async throws
   func transcribe(_ pcm: Data, windowStartFrame: Int, isFinal: Bool) async throws -> String
-  func shutdown() async
+  @discardableResult func shutdown() async -> Bool
   func speechEndFrame() async -> Int?
   func setKeywords(_ keywords: String) async
   func resetSession() async
@@ -19,7 +19,8 @@ extension HaasTranscribing {
 
 /// 固定版 speech.cpp の JSONL。推論・パイプ I/O・モデルの検証は MainActor の外。
 actor HaasWorker: HaasTranscribing {
-  private let prepareAssets: @Sendable (Bool, @Sendable (SpeechPreparationStage) async -> Void) async throws -> HaasAssets
+  private let assets: HaasAssets
+  private let prepareAssets: @Sendable (Bool, @Sendable (SpeechPreparationStage) async -> Void) async throws -> Void
   private let startupTimeout: Duration
   private let requestTimeout: Duration
   private let makeVAD: @Sendable (HaasAssets) throws -> HaasVAD?
@@ -28,25 +29,30 @@ actor HaasWorker: HaasTranscribing {
   private var previousAudio: Data?
   private var keywords = ""
   private var process: Process?
+  private var processExit: DispatchSemaphore?
+  private var stoppingProcess: Process?
+  private let forceKill: @Sendable (Process) -> Void
   private var input: FileHandle?
   private var output: FileHandle?
   private var received = Data()
   private var sequence = 0
 
   init(
-    prepareAssets: @escaping @Sendable (Bool, @Sendable (SpeechPreparationStage) async -> Void) async throws -> HaasAssets = { cachedOnly, progress in
-      let assets = HaasAssets.standard
-      try await assets.prepare(allowDownload: !cachedOnly, onProgress: progress)
-      return assets
-    },
+    assets: HaasAssets = .standard(),
+    prepareAssets: (@Sendable (Bool, @Sendable (SpeechPreparationStage) async -> Void) async throws -> Void)? = nil,
     startupTimeout: Duration = .seconds(60), requestTimeout: Duration = .seconds(5),
+    forceKill: @escaping @Sendable (Process) -> Void = { _ = Darwin.kill($0.processIdentifier, SIGKILL) },
     makeVAD: @escaping @Sendable (HaasAssets) throws -> HaasVAD? = {
       try HaasVAD(library: $0.library, model: $0.vadModel)
     }
   ) {
-    self.prepareAssets = prepareAssets
+    self.assets = assets
+    self.prepareAssets = prepareAssets ?? { cachedOnly, progress in
+      try await assets.prepare(allowDownload: !cachedOnly, onProgress: progress)
+    }
     self.startupTimeout = startupTimeout
     self.requestTimeout = requestTimeout
+    self.forceKill = forceKill
     self.makeVAD = makeVAD
   }
 
@@ -60,12 +66,13 @@ actor HaasWorker: HaasTranscribing {
       voxLog("haas_prepared reused=true total_ms=\(Int(voxNowMilliseconds() - started))")
       return
     }
-    shutdown()
+    guard shutdown() else { throw HaasError.workerUnavailable }
     self.keywords = keywords
     let assetsStarted = voxNowMilliseconds()
-    let assets = try await prepareAssets(cachedOnly, onProgress)
+    try await prepareAssets(cachedOnly, onProgress)
     let assetsReady = voxNowMilliseconds()
     await onProgress(.loadingModel)
+    guard process == nil, previousProcessExited() else { throw HaasError.workerUnavailable }
     vad = try makeVAD(assets)
     let vadReady = voxNowMilliseconds()
     try Task.checkCancellation()
@@ -74,25 +81,28 @@ actor HaasWorker: HaasTranscribing {
     let stdout = Pipe()
     child.executableURL = assets.executable
     child.currentDirectoryURL = assets.root
-    child.arguments = ["worker", assets.model.path, "--threads", "4"]
+    child.arguments = assets.workerArguments
     child.standardInput = stdin
     child.standardOutput = stdout
     // 上流のエラーに発話が混ざっても診断ログへ出さない。
     child.standardError = FileHandle.nullDevice
+    let exited = DispatchSemaphore(value: 0)
+    child.terminationHandler = { _ in exited.signal() }
     do {
       try child.run()
-      try stdin.fileHandleForReading.close()
-      try stdout.fileHandleForWriting.close()
       process = child
+      processExit = exited
       input = stdin.fileHandleForWriting
       output = stdout.fileHandleForReading
+      try stdin.fileHandleForReading.close()
+      try stdout.fileHandleForWriting.close()
       for handle in [input, output].compactMap({ $0 }) {
         let descriptor = handle.fileDescriptor
         _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
       }
       _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
       let ready = try readMessage(deadline: .now.advanced(by: startupTimeout))
-      guard ready.type == "ready", ready.protocolVersion == 4, ready.version == "0.10.0" else {
+      guard ready.type == "ready", ready.protocolVersion == 4, ready.version == "0.14.0" else {
         throw HaasError.workerUnavailable
       }
       voxLog("haas_prepared reused=false assets_ms=\(Int(assetsReady - assetsStarted)) "
@@ -108,27 +118,43 @@ actor HaasWorker: HaasTranscribing {
     guard process?.isRunning == true, !pcm.isEmpty else { throw HaasError.workerUnavailable }
     let deadline = ContinuousClock.now.advanced(by: requestTimeout)
     do {
-      let hints = isFinal && !keywords.isEmpty ? keywords : nil
+      let hints = assets.recognitionModel.engine.workerKeywords(keywords, isFinal: isFinal)
       guard let audio = try recognitionAudio(pcm, windowStartFrame: windowStartFrame, reuseSpeech: hints != nil)
       else { return previousText }
-      sequence += 1
-      let id = String(sequence)
-      let chunk = Chunk(id: id, pcm: audio.base64EncodedString())
-      try writeLine(JSONEncoder().encode(chunk), deadline: deadline)
-      try writeLine(JSONEncoder().encode(Request(id: id, keywords: hints)), deadline: deadline)
-      while true {
-        let response = try readMessage(deadline: deadline)
-        guard response.id == id else { throw HaasError.invalidResponse }
-        if response.type == "progress" { continue }
-        guard response.type == "end", response.stop == "complete", let text = response.text else {
-          throw HaasError.recognitionFailed
-        }
-        previousText = text
-        return text
-      }
+      previousText = try requestTranscript(audio, hints: hints, deadline: deadline)
+        ?? retryHalves(audio, hints: hints, deadline: deadline)
+      return previousText
     } catch {
       shutdown()
       throw error
+    }
+  }
+
+  private func retryHalves(_ audio: Data, hints: String?, deadline: ContinuousClock.Instant) throws -> String {
+    // Int16 フレームの境界で一度だけ分割し、上限に再到達した側の反復本文は捨てる。
+    let split = (audio.count / 4) * 2
+    guard split > 0 else { return "" }
+    let first = try requestTranscript(Data(audio.prefix(split)), hints: hints, deadline: deadline) ?? ""
+    let last = try requestTranscript(Data(audio.dropFirst(split)), hints: hints, deadline: deadline) ?? ""
+    return first + last
+  }
+
+  private func requestTranscript(
+    _ audio: Data, hints: String?, deadline: ContinuousClock.Instant
+  ) throws -> String? {
+    sequence += 1
+    let id = String(sequence)
+    let chunk = Chunk(id: id, pcm: audio.base64EncodedString())
+    try writeLine(JSONEncoder().encode(chunk), deadline: deadline)
+    try writeLine(JSONEncoder().encode(Request(id: id, keywords: hints)), deadline: deadline)
+    while true {
+      let response = try readMessage(deadline: deadline)
+      guard response.id == id else { throw HaasError.invalidResponse }
+      if response.type == "progress" { continue }
+      guard response.type == "end" else { throw HaasError.recognitionFailed }
+      if response.stop == "model_limit" { return nil }
+      guard response.stop == "complete", let text = response.text else { throw HaasError.recognitionFailed }
+      return text
     }
   }
 
@@ -158,23 +184,33 @@ actor HaasWorker: HaasTranscribing {
     keywords = ""
   }
 
-  func shutdown() {
+  @discardableResult
+  func shutdown() -> Bool {
     try? input?.close()
     input = nil
     try? output?.close()
     output = nil
-    if let process, process.isRunning {
+    if let process, let processExit, process.isRunning {
       process.terminate()
-      for _ in 0..<20 where process.isRunning { usleep(10_000) }
-      if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
-      // waitUntilExit はキャンセル済み Task から呼ぶと、子が消えた後も RunLoop を待ち続けうる。
-      // Foundation に reap を任せ、ここは上限つきで終了の観測だけを待つ。
-      for _ in 0..<100 where process.isRunning { usleep(2_000) }
+      if processExit.wait(timeout: .now() + .milliseconds(200)) == .timedOut, process.isRunning {
+        forceKill(process)
+        if processExit.wait(timeout: .now() + .seconds(1)) == .timedOut {
+          stoppingProcess = process
+        }
+      }
     }
     process = nil
+    processExit = nil
     resetSession()
     vad = nil
     received.removeAll(keepingCapacity: false)
+    return previousProcessExited()
+  }
+
+  private func previousProcessExited() -> Bool {
+    guard stoppingProcess?.isRunning != true else { return false }
+    stoppingProcess = nil
+    return true
   }
 
   private func writeLine(_ data: Data, deadline: ContinuousClock.Instant) throws {

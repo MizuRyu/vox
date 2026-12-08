@@ -6,6 +6,28 @@ import VoxCore
 
 @Suite("Settings: ショートカットの表記と優先順位")
 struct HotkeyTests {
+  @Test("音声認識の保存値・識別子・用語指定はモデルごとに固定する")
+  func speechEngineContract() throws {
+    let choices: [(SpeechEngine, String, String)] = [
+      (.haas, "haas", "haas-v1.0-dialogue-q4_k-speech.cpp-0.14.0"),
+      (.cohere2b, "cohere-2b", "cohere-2b-v2.0-q4_k-speech.cpp-0.14.0"),
+      (.cohereNano, "cohere-nano", "cohere-nano-v2.0-q4_k-speech.cpp-0.14.0"),
+      (.apple, "apple", "apple-speechtranscriber-ja-JP")
+    ]
+    for (engine, key, identifier) in choices {
+      let json = Data(#"{"schema_version":1,"speech_engine":"\#(key)"}"#.utf8)
+      let settings = try JSONDecoder().decode(HotkeySettings.self, from: json)
+      #expect(settings.speechEngine == engine)
+      let encoded = try JSONEncoder().encode(settings)
+      let fields = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+      #expect(fields["speech_engine"] as? String == key)
+      #expect(engine.modelIdentifier == identifier)
+      #expect(engine.workerKeywords("用語", isFinal: true) == (engine == .haas ? "用語" : nil))
+      #expect(engine.workerKeywords("用語", isFinal: false) == nil)
+      #expect(engine.workerKeywords("", isFinal: true) == nil)
+    }
+  }
+
   @Test("shortcut aliases compare by physical key")
   func shortcutAliasesCompareByPhysicalKey() throws {
     #expect(

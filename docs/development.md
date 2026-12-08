@@ -10,7 +10,7 @@
 - システムの Swift 6.2 以上（`Package.swift` の tools version は 6.2）
 - 任意で `nix develop`：Python の評価環境、FFmpeg、just、Gitleaks、Semgrep、Lefthook、SwiftLint、ShellCheck などを用意する
 
-Swift と Apple の SDK は Nix で管理しません。devShell でも `xcode-select` で選択した Xcode の SDK と Apple の `xcrun` を使います。`Tests/Tooling/nix-sdk-check.sh` で SDK 選択と manifest を検査できます。`.xcodeproj` も作りません（[ADR-006](adr/006-swiftpm-only-nix-devshell.md)）。本体の `Package.swift` は外部依存を持ちません。FluidAudio 0.15.0 に依存するのは M0 の比較ハーネスだけで、`benchmarks/Package.resolved` で固定しています。本体の認識は既定で Haas Q4、設定で Apple を使います。Haas の固定版ワーカーと認識・VADの重みは初回に取得します（ADR-032）。VAD用のspeech.cppライブラリはビルド時に固定アーカイブ・SHA256で取得し、アプリと同じ署名で同梱します。`scripts/prepare-speech-library.swift`は検証済みファイルを`.build/speech-runtime/`にキャッシュします。`--binary`を使う診断用bundleは`--speech-library PATH`でライブラリを指定でき、Developer ID公開用の検証済みビルドには使えません。
+Swift と Apple の SDK は Nix で管理しません。devShell でも `xcode-select` で選択した Xcode の SDK と Apple の `xcrun` を使います。`Tests/Tooling/nix-sdk-check.sh` で SDK 選択と manifest を検査できます。`.xcodeproj` も作りません（[ADR-006](adr/006-swiftpm-only-nix-devshell.md)）。本体の `Package.swift` は外部依存を持ちません。FluidAudio 0.15.0 に依存するのは M0 の比較ハーネスだけで、`benchmarks/Package.resolved` で固定しています。本体の認識は既定でHaas Q4、設定でCohere 2B Q4・Nano Q4・Apple を使います。HaasとCohereの固定版ワーカーと認識・VADの重みは初回に取得します（ADR-032）。VAD用のspeech.cppライブラリはビルド時に固定アーカイブ・SHA256で取得し、アプリと同じ署名で同梱します。`scripts/prepare-speech-library.swift`は検証済みファイルを`.build/speech-runtime/`にキャッシュします。`--binary`を使う診断用bundleは`--speech-library PATH`でライブラリを指定でき、Developer ID公開用の検証済みビルドには使えません。
 
 ```sh
 nix develop
@@ -83,18 +83,18 @@ VOX_SPEECH_REPLAY_AUDIO="$PWD/z-ai/2026-10-28-speech-streaming-check/input.aiff"
 5 秒は約 12 秒の滞留を検出するための境界であり、一般の発話に対する速度の保証ではありません。
 実マイクから HUD 描画までの遅延と CER は、この検査では確認しません（[REC-16](MANUAL-VERIFICATION.md#rec-16-話し続けている間も淡色の本文が更新される)）。
 
-### Haas と Apple の共通経路の再生検査
+### 全4モデルの共通経路の再生検査
 
-通常の `just test` は Haas の取得・起動を行いません。`swift test --no-parallel --filter Haas` で、合成 PCM による区切り、キャンセル、連続録音、不正な JSONL、ワーカーの停止とタイムアウトを検査できます。マイクとウィンドウは使いません。
+通常の `just test` は実モデルの取得・起動を行いません。`swift test --no-parallel --filter Haas` で、合成PCMによる区切り・キャンセル・連続録音、JSONLの不正応答と生成上限からの回復、旧ワーカー終了待ちとモデル切替、取得タイムアウトの設定、旧キャッシュからの更新と中断後の再試行を検査できます。マイクとウィンドウは使いません。
 
-本体の両認識器・BufferConverter・RecordingWriter を使う実時間検査は、上で作った合成音声を次のように渡します。Haas の未取得ファイルは初回にダウンロードし、SHA256 を検証します。Apple の日本語モデルも必要です。
+本体の全4モデルの認識器・BufferConverter・RecordingWriter を使う実時間検査は、上で作った合成音声を次のように渡します。HaasとCohereの未取得ファイルは初回にダウンロードし、SHA256を検証します。取得済みのワーカー・重み・VADライブラリを別フォルダから検査する場合は `VOX_ENGINE_REPLAY_ASSETS` にそのフォルダを指定します。この場合はダウンロードしません。Apple の日本語モデルも必要です。
 
 ```sh
 VOX_ENGINE_REPLAY_AUDIO="$PWD/z-ai/2026-10-28-speech-streaming-check/input.aiff" \
   swift test --no-parallel --filter SpeechEngineReplayTests
 ```
 
-`OK: engine_replay engine=... first_ms=... max_gap_ms=... finalize_ms=... updates=...` の1行で、表示が変わった初出・最大空白・入力終了後の確定待ちを報告します。wav のフレーム数と JSON のモデル名も検査し、一時録音は削除します。認識本文を出力しません。Haas の `segments` は確定した音声窓の区間なので、Apple の語ごとの時刻と同じ粒度としては比較しません。
+`OK: engine_replay engine=... first_ms=... max_gap_ms=... finalize_ms=... updates=...` の1行で、表示が変わった初出・最大空白・入力終了後の確定待ちを報告します。wav のフレーム数と JSON のモデル名も検査し、一時録音は削除します。認識本文を出力しません。HaasとCohereの `segments` は確定した音声窓の区間なので、Apple の語ごとの時刻と同じ粒度としては比較しません。
 
 ### VADとセッション用語
 
@@ -189,7 +189,7 @@ swift run Vox
 
 `input_target_changed_*` の 3 つは診断ログの `injection_rejected` 行にも出ます。同じ行に確定時の前面アプリの bundle identifier と、開始時・確定時の AX role / subrole が付きます。本文・値・タイトルは読みません。
 
-現在の計測はschema 7で、認識したモデルを `speech_model` に記録します。既定のHaas対話モデルは `haas-v1.0-dialogue-q4_k-speech.cpp-0.10.0`、旧Haasは `haas-v1.0-q4_k-speech.cpp-0.10.0`、Appleは `apple-speechtranscriber-ja-JP` です。旧行にこの項目がなければAppleとして扱います。録音JSONはschema 3で同じ項目を持ちます。
+現在の計測はschema 7で、認識したモデルを `speech_model` に記録します。現行の識別子は[音声認識の設定表](usage.md#音声認識)に記載しています。既存の計測行には当時使用したランタイムの識別子が残ります。旧行にこの項目がなければAppleとして扱います。録音JSONはschema 3で同じ項目を持ちます。
 
 schema 6では発話後の無音で本体が区切った回数 `pause_commit_count` を追加しました（[ADR-020](adr/020-pause-triggered-segment-commit.md)）。schema 5では `palette_resume_ms` を廃止し、パレット表示時間を `palette_open_ms` に変更しました。過去のJSONLを集計するときはschemaとモデル識別子を確認してください。
 

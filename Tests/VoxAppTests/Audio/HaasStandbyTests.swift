@@ -9,7 +9,7 @@ struct HaasStandbyTests {
   @Test("60秒を超える待機の前後で認識準備を測る",
     .enabled(if: ProcessInfo.processInfo.environment["VOX_HAAS_STANDBY_PROBE"] == "1"))
   func standbyTiming() async throws {
-    let assets = HaasAssets.standard
+    let assets = HaasAssets.standard()
     for url in [assets.executable, assets.model, assets.vadModel, assets.library] {
       try #require(FileManager.default.fileExists(atPath: url.path))
     }
@@ -40,7 +40,7 @@ struct HaasStandbyTests {
 
   private func workerUsage() -> String {
     let result = ProcessRunner.run(executable: "/usr/bin/pgrep",
-      arguments: ["-P", String(ProcessInfo.processInfo.processIdentifier), "-x", "speech-0.10.0"],
+      arguments: ["-P", String(ProcessInfo.processInfo.processIdentifier), "-x", "speech-0.14.0"],
       timeout: .seconds(2), outputLimit: 256)
     guard result.termination == .exited(0),
       let pidText = String(data: result.standardOutput, encoding: .utf8),

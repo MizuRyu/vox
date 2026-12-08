@@ -47,5 +47,11 @@
 - 対話モデルのApache-2.0の重みと固定リビジョン。[dena-ai/Haas-ja-v1.0-dialogue](https://huggingface.co/dena-ai/Haas-ja-v1.0-dialogue/tree/8722f3f855b2d6a1327d46c2d8d3dfaa842b5890)
 - voxが取得するQ4_Kの配布アセット。[model-haas-ja-v1.0-dialogue-q4-r1](https://github.com/MizuRyu/vox/releases/tag/model-haas-ja-v1.0-dialogue-q4-r1)
 - 対話モデルの追加学習元であり、voxの旧モデル。[third-intelligence/Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0)
-- [speech.cpp v0.10.0 worker protocol](https://github.com/nyosegawa/speech.cpp/blob/v0.10.0/docs/worker.md) — JSONL / PCM / 終了とキャンセルの契約
+- [speech.cpp v0.14.0 worker protocol](https://github.com/nyosegawa/speech.cpp/blob/v0.14.0/docs/worker.md) — JSONL / PCM / 終了とキャンセルの契約
 - [FastConformer の制約](https://github.com/nyosegawa/speech.cpp/blob/v0.10.0/docs/models/fastconformer.md) — 長い録音の分割と量子化時のデコーダー実行先
+
+## Cohere Transcribe 2.0 / Nano（2026-12-09 確認）
+
+- 日本語・逐語モードとApache-2.0のモデルカード。[2B](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) / [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
+- 使用するQ4_Kの固定リビジョンとSHA-256。[speech.cpp v0.14.0のモデル一覧](https://github.com/nyosegawa/speech.cpp/blob/v0.14.0/tools/catalog/catalog.json) / [2B GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188) / [Nano GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf)
+- macOS arm64 Metalの配布アーカイブとSHA256SUMS。[speech.cpp v0.14.0](https://github.com/nyosegawa/speech.cpp/releases/tag/v0.14.0)

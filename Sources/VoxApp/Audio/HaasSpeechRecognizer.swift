@@ -31,7 +31,12 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     return run.commitThrough > run.audio.startFrame
   }
 
-  init(worker: any HaasTranscribing = HaasWorker()) { self.worker = worker }
+  let engine: SpeechEngine
+
+  init(model: SpeechModelAsset = .haas, worker: (any HaasTranscribing)? = nil) {
+    engine = model.engine
+    self.worker = worker ?? HaasWorker(assets: .standard(model))
+  }
 
   @discardableResult
   func prewarm() -> Task<Void, Never>? {
@@ -119,7 +124,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
       until: { !self.isSegmentFinalizePending || run.failure != nil },
       deadline: voxNowMilliseconds() + SpeechLane.segmentFinalizeTimeoutMilliseconds,
       step: .milliseconds(5), now: voxNowMilliseconds)
-    voxLog("segment_finalized reason=\(reason.rawValue) engine=haas pending=\(isSegmentFinalizePending)")
+    voxLog("segment_finalized reason=\(reason.rawValue) engine=\(engine.rawValue) pending=\(isSegmentFinalizePending)")
   }
 
   func finish() async throws {
@@ -135,8 +140,12 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
   }
 
   func abort() async {
+    _ = await stopWorker()
+  }
+
+  func stopWorker() async -> Bool {
     await discard()
-    await worker.shutdown()
+    return await worker.shutdown()
   }
 
   func discard() async {
@@ -167,7 +176,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
         // 破棄された回の結果を次の録音へ渡さない。
       } catch {
         run.failure = error
-        voxLog("recognition_failed engine=haas")
+        voxLog("recognition_failed engine=\(engine.rawValue)")
       }
       run.inference = nil
       if run.acceptingAudio { self.schedule(run) }
@@ -204,7 +213,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
           text = try await worker.transcribe(run.audio.prefix(frames: count), windowStartFrame: start, isFinal: true)
         }
         pauseCommitCount += 1
-        voxLog("segment_finalized reason=pause engine=haas pending=false")
+        voxLog("segment_finalized reason=pause engine=\(engine.rawValue) pending=false")
       }
       guard self.run === run else { return }
       if isFinal {

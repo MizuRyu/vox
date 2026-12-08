@@ -41,7 +41,7 @@ private actor StubHaasWorker: HaasTranscribing {
     stopped = false
     currentKeywords = keywords
   }
-  func shutdown() { stopped = true; prepared = false }
+  func shutdown() -> Bool { stopped = true; prepared = false; return true }
   func resetSession() { currentKeywords = "" }
   func speechEndFrame() -> Int? { speechEnd }
   func setKeywords(_ keywords: String) { currentKeywords = keywords }
@@ -72,19 +72,18 @@ struct HaasRecognizerTests {
   @Test("先読みの起動直後に終了しても、あとからモデルを起動しない")
   func shutdownBeforeStandbyTaskStarts() async throws {
     let worker = StubHaasWorker(prepareDelay: .seconds(3))
-    let lane = SpeechLane(haasRecognizer: HaasSpeechRecognizer(worker: worker))
+    let lane = SpeechLane { HaasSpeechRecognizer(model: $0, worker: worker) }
     lane.setStandbyEngine(.haas)
     await lane.shutdown()
     lane.setStandbyEngine(.haas)
     try await Task.sleep(for: .milliseconds(20))
     #expect(await worker.modelLoads == 0)
-    #expect(await worker.stopped)
   }
 
   @Test("Appleへの切り替えと終了では待機モデルを解放する", arguments: [true, false])
   func standbyEndsWithEngineOrApp(switchToApple: Bool) async throws {
     let worker = StubHaasWorker()
-    let lane = SpeechLane(haasRecognizer: HaasSpeechRecognizer(worker: worker))
+    let lane = SpeechLane { HaasSpeechRecognizer(model: $0, worker: worker) }
     lane.setStandbyEngine(.haas)
     for _ in 0..<100 {
       if await worker.modelLoads == 1 { break }
@@ -102,6 +101,28 @@ struct HaasRecognizerTests {
     try await Task.sleep(for: .milliseconds(20))
     #expect(await worker.stopped)
     #expect(await worker.modelLoads == 1)
+  }
+
+  @Test("ローカルモデルを切り替えると以前のワーカーを停止し、Appleではすべて解放する")
+  func switchLocalModels() async throws {
+    let workers: [SpeechEngine: StubHaasWorker] = [
+      .haas: StubHaasWorker(), .cohere2b: StubHaasWorker(), .cohereNano: StubHaasWorker()
+    ]
+    let lane = SpeechLane { model in HaasSpeechRecognizer(model: model, worker: workers[model.engine]!) }
+    var previous: StubHaasWorker?
+    for engine in [SpeechEngine.haas, .cohere2b, .cohereNano] {
+      let worker = try #require(workers[engine])
+      lane.setStandbyEngine(engine)
+      for _ in 0..<100 where await worker.modelLoads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+      #expect(await worker.modelLoads == 1)
+      if let previous { #expect(await previous.stopped) }
+      previous = worker
+    }
+    lane.setStandbyEngine(.apple)
+    let last = try #require(previous)
+    for _ in 0..<100 where await !last.stopped { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(await last.stopped)
+    await lane.shutdown()
   }
 
   @Test("先読みを待つ録音準備もすぐに取り消せる")

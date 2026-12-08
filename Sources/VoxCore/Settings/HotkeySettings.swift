@@ -46,11 +46,19 @@ public struct HotkeyOverrides: Sendable {
 
 public enum SpeechEngine: String, Codable, CaseIterable, Sendable {
   case haas
+  case cohere2b = "cohere-2b"
+  case cohereNano = "cohere-nano"
   case apple
+
+  public func workerKeywords(_ keywords: String, isFinal: Bool) -> String? {
+    self == .haas && isFinal && !keywords.isEmpty ? keywords : nil
+  }
 
   public var modelIdentifier: String {
     switch self {
-    case .haas: "haas-v1.0-dialogue-q4_k-speech.cpp-0.10.0"
+    case .haas: "haas-v1.0-dialogue-q4_k-speech.cpp-0.14.0"
+    case .cohere2b: "cohere-2b-v2.0-q4_k-speech.cpp-0.14.0"
+    case .cohereNano: "cohere-nano-v2.0-q4_k-speech.cpp-0.14.0"
     case .apple: "apple-speechtranscriber-ja-JP"
     }
   }

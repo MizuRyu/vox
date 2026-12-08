@@ -114,16 +114,16 @@ xattr -dr com.apple.quarantine /Applications/Vox.app
 
 ## 音声認識
 
-既定は Haas-ja-v1.0-dialogue Q4_K です。設定画面の「音声認識」で Apple `SpeechTranscriber` の日本語認識に切り替えられます。変更は次の録音から反映します。
+既定は Haas-ja-v1.0-dialogue Q4_K です。設定画面の「音声認識」でCohere Transcribe 2.0の2B Q4・Nano Q4、またはAppleの日本語認識に切り替えられます。変更は次の録音から反映します。
 
 <details>
 <summary>認識モデルの詳細</summary>
 
 | 項目 | 内容 |
 |---|---|
-| 実行場所 | 端末内。Haas は子プロセスで動き、Apple は OS が管理 |
-| 初回の取得 | Haas は実行ファイルと約352MBの認識モデルを取得・検証。Apple は OS が日本語モデルを取得。以後の認識はネットワーク不要 |
-| 途中結果の更新 | Haas は500ms間隔で再認識。Apple は `.fastResults` で約1秒周期の更新 |
+| 実行場所 | 端末内。HaasとCohereは子プロセスで動き、Apple は OS が管理 |
+| 初回の取得 | HaasとCohereは共通ランタイムと選んだ認識モデルを取得・検証。モデルはHaasが約352MB、2Bが約1.22GB、Nanoが約267MB。Apple は OS が日本語モデルを取得。以後の認識はネットワーク不要 |
+| 途中結果の更新 | HaasとCohereは500ms間隔で再認識。Apple は `.fastResults` で約1秒周期の更新 |
 | 外部への送信 | 音声も本文も送信しない |
 
 モデルを選んだ理由と比較結果は [ADR-036](docs/adr/036-haas-ja-dialogue-q4.md) を参照してください。
@@ -133,7 +133,7 @@ xattr -dr com.apple.quarantine /Applications/Vox.app
 ## できないこと
 
 - 要約や言い換えはしません。整えるのは、フィラーの除去、疑問符と句読点の補完、辞書の置き換えだけで、どれも規則で行います。
-- 誤認識をすべて直すものではありません。入力先が Orca・Zed・ターミナルのとき、Haas には同じフォルダの直近の Claude / Codex の会話から最大 12 語を認識のヒントに渡しますが、Apple の認識には語彙を渡せません。
+- 誤認識をすべて直すものではありません。入力先が Orca・Zed・ターミナルのとき、Haas には同じフォルダの直近の Claude / Codex の会話から最大 12 語を認識のヒントに渡しますが、CohereとAppleには渡しません。登録した辞書の表記置換は全モデルで使用できます。
 - Developer ID 署名と公証をしていません。初回は quarantine 属性の解除が要ります。
 
 ## 開発

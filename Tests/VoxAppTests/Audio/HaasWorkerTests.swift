@@ -16,9 +16,8 @@ struct HaasWorkerTests {
   func reusedWorkerDoesNotReportPreparation() async throws {
     let assets = try fixture(mode: "ok")
     defer { try? FileManager.default.removeItem(at: assets.root) }
-    let worker = HaasWorker(prepareAssets: { _, progress in
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, progress in
       await progress(.checkingFiles)
-      return assets
     }, makeVAD: { _ in nil })
     let cold = ProgressLog()
     try await worker.prepare(keywords: "") { await cold.append($0) }
@@ -32,7 +31,7 @@ struct HaasWorkerTests {
   @Test("取得済みモデルの読み込みと再利用の時間を測る",
     .enabled(if: ProcessInfo.processInfo.environment["VOX_HAAS_STARTUP_PROBE"] == "1"))
   func startupTiming() async throws {
-    let assets = HaasAssets.standard
+    let assets = HaasAssets.standard()
     for url in [assets.executable, assets.model, assets.vadModel, assets.library] {
       try #require(FileManager.default.fileExists(atPath: url.path))
     }
@@ -64,11 +63,25 @@ struct HaasWorkerTests {
     #expect(getenv("GGML_METAL_DEVICES").map { String(cString: $0) } == previous)
   }
 
+  @Test("Cohereの確定要求は用語を受け取ってもkeywordsを送信しない", arguments: [SpeechModelAsset.cohere2b, .cohereNano])
+  func cohereRequests(model: SpeechModelAsset) async throws {
+    let assets = try fixture(mode: "ok", model: model)
+    defer { try? FileManager.default.removeItem(at: assets.root) }
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
+    try await worker.prepare(keywords: "試験")
+    await worker.setKeywords("追加用語")
+    _ = try await worker.transcribe(Data([0, 0]), isFinal: true)
+    let file = assets.root.appendingPathComponent("request.json")
+    let request = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    #expect(request["keywords"] == nil)
+    await worker.shutdown()
+  }
+
   @Test("用語は認識要求へ渡し、再利用したワーカーでも次の録音へ持ち越さない")
   func sessionKeywords() async throws {
     let assets = try fixture(mode: "ok")
     defer { try? FileManager.default.removeItem(at: assets.root) }
-    let worker = HaasWorker(prepareAssets: { _, _ in assets }, makeVAD: { _ in nil })
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
     try await worker.prepare(keywords: "Haas\nOrca")
     _ = try await worker.transcribe(Data([0, 0]))
     let file = assets.root.appendingPathComponent("request.json")
@@ -96,7 +109,7 @@ struct HaasWorkerTests {
       atPath: try #require(environment["VOX_VAD_LIBRARY"]), toPath: assets.library.path)
     try FileManager.default.linkItem(
       atPath: try #require(environment["VOX_VAD_MODEL"]), toPath: assets.vadModel.path)
-    let worker = HaasWorker(prepareAssets: { _, _ in assets })
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in })
     try await worker.prepare(keywords: "Haas")
     let files = try FileManager.default.contentsOfDirectory(at: audioRoot, includingPropertiesForKeys: nil)
       .filter {
@@ -135,11 +148,117 @@ struct HaasWorkerTests {
     return Data(bytes: try #require(buffer.int16ChannelData?[0]), count: Int(buffer.frameLength) * 2)
   }
 
-  private func fixture(mode: String) throws -> HaasAssets {
+  @MainActor
+  @Test("生成上限の部分本文を破棄し、短い区間の認識と次の給餌を同じワーカーで続ける",
+    arguments: ["split", "repeated"])
+  func modelLimitContinuesRecording(mode: String) async throws {
+    let assets = try fixture(mode: mode, model: .cohereNano)
+    defer { try? FileManager.default.removeItem(at: assets.root) }
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
+    let recognizer = HaasSpeechRecognizer(model: .cohereNano, worker: worker)
+    var updates: [String] = []
+    recognizer.onUpdate = { if $0.isFinal { updates.append($0.text) } }
+    let format = try await recognizer.start(onPreparation: nil)
+    let samples: [Int16] = [1, 2, 3, 4, 5]
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 5))
+    buffer.frameLength = 5
+    let channel = try #require(buffer.int16ChannelData?[0])
+    channel.update(from: samples, count: samples.count)
+    try recognizer.append(buffer)
+    await recognizer.finalizeSegment(reason: .palette)
+    buffer.frameLength = 1
+    try recognizer.append(buffer)
+    try await recognizer.finish()
+    #expect(updates == [mode == "split" ? "前半後半" : "後半", "次の発話"])
+    await recognizer.abort()
+    let lines = try String(contentsOf: assets.root.appendingPathComponent("chunks.jsonl"), encoding: .utf8)
+    let chunks = try lines.split(separator: "\n").map { line in
+      let fields = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+      let encoded = try #require(fields["pcm"] as? String)
+      return try #require(Data(base64Encoded: encoded))
+    }
+    let data = samples.withUnsafeBytes { Data($0) }
+    #expect(chunks == [data, Data(data.prefix(4)), Data(data.dropFirst(4)), Data(data.prefix(2))])
+  }
+
+  @Test("分割再試行でも1回のtranscribe全体の5秒上限を共有する")
+  func modelLimitSharesTotalDeadline() async throws {
+    let assets = try fixture(mode: "slowSplit", model: .cohereNano)
+    defer { try? FileManager.default.removeItem(at: assets.root) }
+    let worker = HaasWorker(
+      assets: assets, prepareAssets: { _, _ in }, requestTimeout: .milliseconds(300), makeVAD: { _ in nil })
+    try await worker.prepare()
+    let pcm = Data([1, 0, 2, 0, 3, 0, 4, 0])
+    await #expect(throws: HaasError.self) { _ = try await worker.transcribe(pcm) }
+    await worker.shutdown()
+    try expectStopped(assets)
+  }
+
+  @Test("1フレームが生成上限に達しても空PCMを送らず次の発話を継続する")
+  func singleFrameModelLimitContinuesWithoutEmptyChunk() async throws {
+    let assets = try fixture(mode: "singleLimit", model: .cohereNano)
+    defer { try? FileManager.default.removeItem(at: assets.root) }
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
+    try await worker.prepare()
+    let oneFrame = Data([7, 0])
+    #expect(try await worker.transcribe(oneFrame) == "")
+    #expect(try await worker.transcribe(oneFrame) == "次の発話")
+    await worker.shutdown()
+    let lines = try String(contentsOf: assets.root.appendingPathComponent("chunks.jsonl"), encoding: .utf8)
+    let chunks = try lines.split(separator: "\n").map { line in
+      let fields = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+      let encoded = try #require(fields["pcm"] as? String)
+      return try #require(Data(base64Encoded: encoded))
+    }
+    #expect(chunks == [oneFrame, oneFrame])
+    try expectStopped(assets)
+  }
+
+  @MainActor
+  @Test("終了通知が来ない場合も破棄は復帰し、旧プロセスが終了するまで再起動とモデル切替を保留する")
+  func pendingExitBlocksReplacement() async throws {
+    let old = try fixture(mode: "delayedExit")
+    defer { try? FileManager.default.removeItem(at: old.root) }
+    let next = try fixture(mode: "ok", model: .cohere2b)
+    defer { try? FileManager.default.removeItem(at: next.root) }
+    let worker = HaasWorker(assets: old, prepareAssets: { _, _ in }, forceKill: { _ in }, makeVAD: { _ in nil })
+    let first = HaasSpeechRecognizer(worker: worker)
+    let second = HaasSpeechRecognizer(model: .cohere2b,
+      worker: HaasWorker(assets: next, prepareAssets: { _, _ in }, makeVAD: { _ in nil }))
+    var created: [SpeechEngine] = []
+    let lane = SpeechLane { model in
+      created.append(model.engine)
+      return model.engine == .haas ? first : second
+    }
+    await lane.setStandbyEngine(.haas)?.value
+    await first.prewarm()?.value
+    let pid = try childPID(old)
+    let start = ContinuousClock.now
+    await lane.abort()
+    #expect(start.duration(to: .now) < .seconds(2))
+    #expect(Darwin.kill(pid, 0) == 0)
+    await #expect(throws: HaasError.workerUnavailable) { try await worker.prepare() }
+    await lane.setStandbyEngine(.apple)?.value
+    await lane.setStandbyEngine(.cohere2b)?.value
+    #expect(created == [.haas])
+    #expect(!FileManager.default.fileExists(atPath: next.root.appendingPathComponent("child.pid").path))
+    try Data().write(to: old.root.appendingPathComponent("release"))
+    for _ in 0..<100 where Darwin.kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+    try expectStopped(old)
+    await lane.setStandbyEngine(.cohere2b)?.value
+    #expect(created == [.haas, .cohere2b])
+    await second.prewarm()?.value
+    #expect(try Darwin.kill(childPID(next), 0) == 0)
+    await lane.shutdown()
+    try expectStopped(next)
+  }
+
+  private func fixture(mode: String, model: SpeechModelAsset = .haas) throws -> HaasAssets {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("vox-haas-worker-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    let assets = HaasAssets(root: root)
+    let assets = HaasAssets(root: root, recognitionModel: model)
     let ready = mode == "protocol" ? 3 : 4
+    let version = mode == "version" ? "0.10.0" : "0.14.0"
     let reply: String
     switch mode {
     case "malformed": reply = "printf 'invalid\\n'"
@@ -147,20 +266,48 @@ struct HaasWorkerTests {
     case "error": reply = "printf '{\"type\":\"error\",\"id\":\"1\"}\\n'"
     case "eof": reply = "exit 0"
     case "hang", "startup": reply = ":"
+    case "split", "repeated":
+      reply = """
+        n=$((n+1)); stop=complete
+        case "$n" in
+          1) stop=model_limit; text=部分本文 ;;
+          2) \(mode == "split" ? "text=前半" : "stop=model_limit; text=反復") ;;
+          3) text=後半 ;;
+          *) text=次の発話 ;;
+        esac
+        printf '{"type":"end","id":"%s","text":"%s","stop":"%s"}\\n' "$n" "$text" "$stop"
+        """
+    case "slowSplit":
+      reply = """
+        n=$((n+1)); sleep 0.16; stop=complete; text=後半
+        [ "$n" -eq 1 ] && stop=model_limit && text=部分本文
+        [ "$n" -eq 2 ] && text=前半
+        printf '{"type":"end","id":"%s","text":"%s","stop":"%s"}\\n' "$n" "$text" "$stop"
+        """
+    case "singleLimit":
+      reply = """
+        n=$((n+1)); stop=complete; text=次の発話
+        [ "$n" -eq 1 ] && stop=model_limit && text=部分本文
+        printf '{"type":"end","id":"%s","text":"%s","stop":"%s"}\\n' "$n" "$text" "$stop"
+        """
     default:
       reply = "n=$((n+1)); printf '{\"type\":\"end\",\"id\":\"%s\",\"text\":\"試験\",\"stop\":\"complete\"}\\n' \"$n\""
     }
-    let greeting = mode == "startup" ? ":" : "printf '{\"type\":\"ready\",\"protocol\":\(ready),\"version\":\"0.10.0\"}\\n'"
+    let greeting = mode == "startup" ? ":" : "printf '{\"type\":\"ready\",\"protocol\":\(ready),\"version\":\"\(version)\"}\\n'"
+    let logChunks = ["split", "repeated", "singleLimit"].contains(mode)
     let script = """
       #!/bin/sh
+      \(mode == "delayedExit" ? "trap '' TERM" : "")
       echo $$ > child.pid
       \(greeting)
       n=0
       while IFS= read -r line; do
         case "$line" in
+          \(logChunks ? #"*chunk*) printf '%s\n' "$line" >> chunks.jsonl ;;"# : "")
           *transcribe*) printf '%s\\n' "$line" > request.json; \(reply) ;;
         esac
       done
+      \(mode == "delayedExit" ? "i=0; while [ ! -f release ] && [ $i -lt 400 ]; do sleep 0.02; i=$((i+1)); done" : "")
       """
     try Data(script.utf8).write(to: assets.executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: assets.executable.path)
@@ -171,7 +318,7 @@ struct HaasWorkerTests {
   func successfulRequests() async throws {
     let assets = try fixture(mode: "ok")
     defer { try? FileManager.default.removeItem(at: assets.root) }
-    let worker = HaasWorker(prepareAssets: { _, _ in assets }, makeVAD: { _ in nil })
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
     try await worker.prepare()
     #expect(try await worker.transcribe(Data([0, 0])) == "試験")
     #expect(try await worker.transcribe(Data([0, 0])) == "試験")
@@ -180,13 +327,13 @@ struct HaasWorkerTests {
   }
 
   @Test("不正な応答・切断・停止はエラーにし、子プロセスを残さない",
-    arguments: ["malformed", "wrong_id", "error", "eof", "hang", "protocol", "startup"])
+    arguments: ["malformed", "wrong_id", "error", "eof", "hang", "protocol", "version", "startup"])
   func badWorkers(mode: String) async throws {
     let assets = try fixture(mode: mode)
     defer { try? FileManager.default.removeItem(at: assets.root) }
     let worker = HaasWorker(
-      prepareAssets: { _, _ in assets }, startupTimeout: .seconds(3), requestTimeout: .milliseconds(100), makeVAD: { _ in nil })
-    if mode == "protocol" || mode == "startup" {
+      assets: assets, prepareAssets: { _, _ in }, startupTimeout: .seconds(3), requestTimeout: .milliseconds(100), makeVAD: { _ in nil })
+    if ["protocol", "version", "startup"].contains(mode) {
       await #expect(throws: HaasError.self) { try await worker.prepare() }
     } else {
       try await worker.prepare()
@@ -200,7 +347,7 @@ struct HaasWorkerTests {
   func cancelledRequest() async throws {
     let assets = try fixture(mode: "hang")
     defer { try? FileManager.default.removeItem(at: assets.root) }
-    let worker = HaasWorker(prepareAssets: { _, _ in assets }, makeVAD: { _ in nil })
+    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
     try await worker.prepare()
     let task = Task { try await worker.transcribe(Data([0, 0])) }
     try await Task.sleep(for: .milliseconds(20))
@@ -213,8 +360,11 @@ struct HaasWorkerTests {
   }
 
   private func expectStopped(_ assets: HaasAssets) throws {
+    #expect(try Darwin.kill(childPID(assets), 0) == -1)
+  }
+
+  private func childPID(_ assets: HaasAssets) throws -> Int32 {
     let contents = try String(contentsOf: assets.root.appendingPathComponent("child.pid"), encoding: .utf8)
-    let pid = try #require(Int32(contents.trimmingCharacters(in: .whitespacesAndNewlines)))
-    #expect(Darwin.kill(pid, 0) == -1)
+    return try #require(Int32(contents.trimmingCharacters(in: .whitespacesAndNewlines)))
   }
 }

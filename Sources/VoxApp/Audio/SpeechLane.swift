@@ -93,7 +93,11 @@ final class SpeechLane {
   private var recognitionGeneration: RecognitionGeneration?
   private var interruption = CaptureInterruption()
 
-  init(haasRecognizer: HaasSpeechRecognizer? = nil) { self.haasRecognizer = haasRecognizer }
+  private let makeLocalRecognizer: (SpeechModelAsset) -> HaasSpeechRecognizer
+
+  init(makeLocalRecognizer: @escaping (SpeechModelAsset) -> HaasSpeechRecognizer = { HaasSpeechRecognizer(model: $0) }) {
+    self.makeLocalRecognizer = makeLocalRecognizer
+  }
 
   var automaticPauseCommitCount: Int { haasRecognizer?.pauseCommitCount ?? 0 }
   /// ADR-020。無音で区切る前に、締める淡色があるかを見る。
@@ -101,8 +105,9 @@ final class SpeechLane {
   /// 締めが走っている間は重ねて頼まない（同じ analyzer に finalize を 2 つ入れない。ADR-007）。
   var isSegmentFinalizePending: Bool { run?.recognizer.isSegmentFinalizePending == true }
 
-  func setStandbyEngine(_ speechEngine: SpeechEngine) {
-    guard !isShuttingDown, run == nil else { return }
+  @discardableResult
+  func setStandbyEngine(_ speechEngine: SpeechEngine) -> Task<Void, Never>? {
+    guard !isShuttingDown, run == nil else { return nil }
     standbyGeneration += 1
     let generation = standbyGeneration
     let previous = standbyTask
@@ -111,16 +116,23 @@ final class SpeechLane {
       await previous?.value
       guard let self, !Task.isCancelled, !isShuttingDown else { return }
       defer { if standbyGeneration == generation { standbyTask = nil } }
-      switch speechEngine {
-      case .apple:
-        await haasRecognizer?.abort()
-        haasRecognizer = nil
-      case .haas:
-        let haas = haasRecognizer ?? HaasSpeechRecognizer()
-        haasRecognizer = haas
-        haas.prewarm()
-      }
+      let recognizer = try? await localRecognizer(for: speechEngine)
+      guard !Task.isCancelled, !isShuttingDown else { return }
+      recognizer?.prewarm()
     }
+    return standbyTask
+  }
+
+  private func localRecognizer(for engine: SpeechEngine) async throws -> HaasSpeechRecognizer? {
+    if let haasRecognizer, haasRecognizer.engine == engine { return haasRecognizer }
+    let model = SpeechModelAsset.model(for: engine)
+    if let haasRecognizer, await !haasRecognizer.stopWorker() {
+      // Apple は子プロセスを使わない。旧ワーカーの参照は次のローカルモデルの起動まで保持する。
+      guard model == nil else { throw HaasError.workerUnavailable }
+      return nil
+    }
+    haasRecognizer = model.map(makeLocalRecognizer)
+    return haasRecognizer
   }
 
   func shutdown() async {
@@ -140,18 +152,14 @@ final class SpeechLane {
     recognitionGeneration = generation
     finalTimings = []
     let recognizer: any SpeechRecognizer
-    switch speechEngine {
-    case .apple:
-      await haasRecognizer?.abort()
-      haasRecognizer = nil
+    if let local = try await localRecognizer(for: speechEngine) {
+      local.keywords = speechEngine.workerKeywords(keywords, isFinal: true) ?? ""
+      local.vocabularyTask = speechEngine == .haas ? vocabularyTask : nil
+      recognizer = local
+    } else {
       recognizer = AppleSpeechRecognizer()
-    case .haas:
-      let haas = haasRecognizer ?? HaasSpeechRecognizer()
-      haas.keywords = keywords
-      haas.vocabularyTask = vocabularyTask
-      haasRecognizer = haas
-      recognizer = haas
     }
+    try Task.checkCancellation()
     let run = RecognitionRun(recognizer: recognizer)
     self.run = run
     levels.reset()

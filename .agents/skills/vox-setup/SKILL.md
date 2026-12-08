@@ -21,7 +21,7 @@ description: >
 ## プロジェクト概要
 
 - **スタック**: Swift 6.2 / SwiftPM、AppKit + SwiftUI、macOS 26 以上・Apple Silicon
-- **役割**: 話した内容をローカルの Haas Q4（既定）または Apple `SpeechTranscriber` で認識し、HUD で編集して元のアプリへ貼り付ける
+- **役割**: 話した内容をローカルの Haas Q4（既定）、Cohere Transcribe 2.0の2B Q4・Nano Q4、Apple `SpeechTranscriber` で認識し、HUD で編集して元のアプリへ貼り付ける
 - **構成**: `Sources/Vox`（本体）、`Sources/VoxCore`（UI 非依存の判定）、`Sources/VoxSettingsSupport`（設定画面と保存）
 - エージェントは Vox 本体を起動しない（`AGENTS.md`）。確認は利用者が行う
 
@@ -46,7 +46,7 @@ macOS はコード署名の要件でアプリの同一性を判定する。署�
 | Developer ID | 環境変数 `VOX_SIGNING_IDENTITY` | 引き継げる（公開配布用） |
 | ad-hoc | どちらもない | **毎回許可し直し** |
 
-Apple DevelopmentとDeveloper IDは、アプリと同梱ライブラリを同じ証明書で署名し、Hardened Runtimeを維持する。Team IDのないアドホック署名では、両方を`--options 0`で署名して元のHardened Runtimeフラグも消す。全モード共通のentitlementにライブラリ検証の例外を加えない。「Haasのファイルを検証できませんでした」は、SHA256の不一致だけでなく、署名による同梱ライブラリの読み込み拒否でも出る。アドホック版では署名修正を含む配布物へ更新する。
+Apple DevelopmentとDeveloper IDは、アプリと同梱ライブラリを同じ証明書で署名し、Hardened Runtimeを維持する。Team IDのないアドホック署名では、両方を`--options 0`で署名して元のHardened Runtimeフラグも消す。全モード共通のentitlementにライブラリ検証の例外を加えない。「音声認識のファイルを検証できませんでした」は、SHA256の不一致だけでなく、署名による同梱ライブラリの読み込み拒否でも出る。アドホック版では署名修正を含む配布物へ更新する。
 
 ## 初回の権限
 
@@ -77,7 +77,7 @@ macOS が再起動を求めたら Vox を終了して開き直す。ソースか
 | `auto_enter_unverified` | bool | `false` | ターミナルなど、入力欄を読み返せないアプリと、読み返せても一致しないアプリ（T3 Code など）でも Enter を送る。貼り付け 0.5 秒後、同じアプリ・ウィンドウなら送る（ADR-035）。以前の「Enter の送り方」で「貼り付け後に送る」を選んでいた設定は、これをオンとして引き継ぐ |
 | `voice_processing_enabled` | bool | `false` | Apple のエコー除去・ノイズ抑制（実験的。再生中の音楽が小さくなる場合がある） |
 | `microphone_input` | object | `{"mode":"automatic"}` | Vox の入力選択。`automatic` は既定の入出力が Bluetooth 系・出力稼働中なら内蔵入力を優先し、なければ既定入力。`system_default` は常に準備時の既定入力。`device` は `uid` で機器を固定し、未接続なら開始エラー |
-| `speech_engine` | string | `"haas"` | 音声認識。`haas`（Haas-ja-v1.0-dialogue Q4_K）/ `apple`（SpeechTranscriber）。次の録音から反映（ADR-032、ADR-036） |
+| `speech_engine` | string | `"haas"` | 音声認識。`haas` / `cohere-2b` / `cohere-nano` / `apple`。保存後の次の録音から反映（ADR-040） |
 | `external_control_enabled` | bool | `false` | `vox://record/start` などの URL で、ほかのアプリから録音を操作できるようにする（ADR-022）。設定画面「連携」 |
 | `recording_save_enabled` | bool | `false` | 確定した録音ごとに、認識に渡した音声（wav）と本文・計測（JSON）を `recordings/` に残す（ADR-026）。設定画面「デバッグ」 |
 | `keep_text_on_clipboard` | bool | `true` | 貼り付けた後も確定本文をクリップボードに残し、履歴のアプリにも記録させる。オフなら貼る前の中身に戻す（ADR-027）。設定画面「貼り付け」 |
@@ -86,29 +86,36 @@ macOS が再起動を求めたら Vox を終了して開き直す。ソースか
 
 ### 音声認識とモデルの取得
 
-設定画面「マイク」の「音声認識」で Haas / Apple を選ぶ。`speech_engine` がない旧設定も Haas を使う。録音中の変更は次の録音から反映する。一般の録音保存の既定値はオフのままなので、比較用に音を残すときは「録音を保存する」もオンにする。
+設定画面「マイク」の「音声認識」でモデルを選ぶ。`speech_engine` がない旧設定も Haas を使う。録音中の変更は次の録音から反映する。一般の録音保存の既定値はオフのままなので、比較用に音を残すときは「録音を保存する」もオンにする。
 
-Haas は初回の録音開始時に実行ファイルと約352MBの対話モデルQ4_K、約1.24MBのSilero VADモデルを取得し、SHA256を検証する。旧Haas-ja-v1.0の取得済み環境からは検証済みの実行ファイルとSilero VADモデルを再利用し、対話モデルを追加で取得する。準備が終わるまでマイクを開かず、Escで中止できる。以後の認識はローカル。取得できなければ接続を確認するかAppleに切り替える。
+| 音声認識 | 設定値 `speech_engine` | 計測・録音JSONの `speech_model` | 初回に取得する認識モデル |
+|---|---|---|---|
+| Haas | `haas` | `haas-v1.0-dialogue-q4_k-speech.cpp-0.14.0` | 約352MB |
+| Cohere Transcribe 2.0（2B） | `cohere-2b` | `cohere-2b-v2.0-q4_k-speech.cpp-0.14.0` | 約1.22GB |
+| Cohere Transcribe 2.0 Nano（450M） | `cohere-nano` | `cohere-nano-v2.0-q4_k-speech.cpp-0.14.0` | 約267MB |
+| Apple | `apple` | `apple-speechtranscriber-ja-JP` | macOSが日本語モデルを管理 |
+
+HaasとCohereは実行ファイルspeech.cpp v0.14.0と約1.24MBのSilero VADを共有する。最初の録音時に不足分と選択中のQ4_Kだけを取得し、SHA256を検証する。旧版のHaas対話モデルとSilero VADは検証して再利用する。準備が終わるまでマイクを開かず、Escで中止できる。以後の認識はローカル。取得できなければ接続を確認するかAppleに切り替える。
 
 HUDの準備表示は確認・ダウンロード・読み込み・録音開始を区別する。準備中は進行表示と「まだ録音していません」の説明を出し、Escのヒントは「中止」にする。モデル再利用時はモデル準備の通知を出さない。
 
-Haas選択時は、ホットキーを有効にしたあとに取得済みモデルを先読みし、確定・通常の破棄・待機時間の経過では正常なワーカーを保持する（ADR-034）。待機中もモデル用のメモリを使う。Appleへの切り替えとVox終了で解放する。先読みはダウンロードもマイクの起動も行わず、未取得・検証失敗なら録音開始時の通常の準備に任せる。先読み中の開始は同じ読み込みを待ち、その段階をHUDへ伝える。先読み完了後はモデル準備の通知を出さない。推論中の破棄でワーカーを停止した場合は、アイドルに戻ってから先読みし直す。録音ごとの音声・本文・VAD区間・用語は消す。
+HaasまたはCohere選択時は、ホットキーを有効にしたあとに取得済みモデルを先読みし、確定・通常の破棄・待機時間の経過では正常なワーカーを保持する（ADR-034）。待機中もモデル用のメモリを使う。モデル切替時は旧ワーカーの終了後に次のモデルを準備する。Appleへの切替時とVox終了時は解放する。先読みはダウンロードもマイクの起動も行わず、未取得・検証失敗なら録音開始時の通常の準備に任せる。先読み中の開始は同じ読み込みを待ち、その段階をHUDへ伝える。先読み完了後はモデル準備の通知を出さない。推論中の破棄でワーカーを停止した場合は、アイドルに戻ってから先読みし直す。録音ごとの音声・本文・VAD区間・用語は消す。
 
 同じアプリの起動中は、ファイルの識別・サイズ・更新時刻・変更時刻が一致する場合だけSHA256検証を再利用する。再読み込み時にファイルが変わっていた場合と、アプリの再起動後は検証し直す。
 
-Haasの無音対策は自動。Silero VADが発話と判定した最初から最後までを認識し、文中の間と前後160msを残す。閾値0.4・最小発話32ms・終端の無音320msは固定で、感度設定はない。判定用信号だけを8倍にし、認識・保存の音量は変えない。録音保存は無音を含む全体のまま。声に近い息・周囲の声は残る場合がある。
+HaasとCohereの無音対策は自動。Silero VADが発話と判定した最初から最後までを認識し、文中の間と前後160msを残す。閾値0.4・最小発話32ms・終端の無音320msは固定で、感度設定はない。判定用信号だけを8倍にし、認識・保存の音量は変えない。録音保存は無音を含む全体のまま。声に近い息・周囲の声は残る場合がある。
 
-入力先のOrca / Zed / ターミナルから解決したフォルダに、15分以内のClaude / Codexセッションが1つだけあると、直近12発言から最大12語を確定時だけヒントに使う。並行セッションやログ形式不明では供給しない。追加学習・LLM・辞書への書き込み・外部送信はない。読み取り対象はClaudeのプロジェクトJSONLとCodexのstate索引・rolloutの末尾最大256KiB。索引は読み取り専用で開く。
+Haas選択時は、入力先のOrca / Zed / ターミナルから解決したフォルダに、15分以内のClaude / Codexセッションが1つだけあると、直近12発言から最大12語を確定時だけヒントに使う。並行セッションやログ形式不明では供給しない。追加学習・LLM・辞書への書き込み・外部送信はない。読み取り対象はClaudeのプロジェクトJSONLとCodexのstate索引・rolloutの末尾最大256KiB。索引は読み取り専用で開く。
 
-Haasの淡色の確定はSileroの発話終端から700ms以上の無音を使う。判定は従来の500ms更新時で、RMSのノイズ床とは独立する。無音・終了の文末では言い切りの句点、明確な疑問語尾の疑問符、限られた接続表現の読点を補う。12秒上限とファイル検索の区切りでは句点を補わない。フィラーは確定時だけ処理し、読点なしの「えっと」類と境界付きの「えと」「エット」を除去する。短い返事・引用・「えーあい」を保護し、ためらいだけは戻さない。設定項目は追加しない。
+HaasとCohereの淡色の確定はSileroの発話終端から700ms以上の無音を使う。判定は従来の500ms更新時で、RMSのノイズ床とは独立する。無音・終了の文末では言い切りの句点、明確な疑問語尾の疑問符、限られた接続表現の読点を補う。12秒上限とファイル検索の区切りでは句点を補わない。フィラーは確定時だけ処理し、読点なしの「えっと」類と境界付きの「えと」「エット」を除去する。短い返事・引用・「えーあい」を保護し、ためらいだけは戻さない。設定項目は追加しない。
 
-用語取得はモデル準備と並行する。録音開始時のフォルダ取得上限は1500ms、候補抽出は150ms。パレットの上限500msはそのまま。診断ログ`speech_vocabulary`はstatus / count / elapsed_msだけを出す。statusはready / no_terms / no_session / ambiguous / target_unavailable / unsupported / timeout。複数セッションではambiguous、対象フォルダを解決できない場合はtarget_unavailable。語や本文は出さない。
+Cohereには認識要求の `keywords` を送らない。確定後の `dictionary.tsv` の表記置換は全モデル共通。Haasの用語取得はモデル準備と並行する。録音開始時のフォルダ取得上限は1500ms、候補抽出は150ms。パレットの上限500msはそのまま。診断ログ`speech_vocabulary`はstatus / count / elapsed_msだけを出す。statusはready / no_terms / no_session / ambiguous / target_unavailable / unsupported / timeout。複数セッションではambiguous、対象フォルダを解決できない場合はtarget_unavailable。語や本文は出さない。
 
-VADはCPUだけを初期化する。モデル読み込み中だけMetalの登録を止め、元の環境へ戻してからHaasのGPUワーカーを起動する。ライブラリとVADモデル単独のphysical footprint増分は約4MiBの実測で、Vox全体の使用量ではない。準備時間は診断ログの`haas_prepared`に記録する。`reused=false`は`assets_ms`（取得・検証）/ `vad_ms` / `worker_ms` / `total_ms`、再利用時は`reused=true total_ms`。遅延の切り分けは`vox-debug`の`summary`で`prepare_ms`も見る。
+VADはCPUだけを初期化する。モデル読み込み中だけMetalの登録を止め、元の環境へ戻してから認識ワーカーを起動する。ライブラリとVADモデル単独のphysical footprint増分は約4MiBの実測で、Vox全体の使用量ではない。準備時間は診断ログの`haas_prepared`に記録する。`reused=false`は`assets_ms`（取得・検証）/ `vad_ms` / `worker_ms` / `total_ms`、再利用時は`reused=true total_ms`。遅延の切り分けは`vox-debug`の`summary`で`prepare_ms`も見る。
 
 VAD用の `libspeech.4.dylib` は `.app/Contents/Frameworks/` に本体と同じ署名で同梱する。SwiftPMの直接実行ではモデルのフォルダからSHA256検証済みのライブラリを読む。ライブラリ検証を無効にするentitlementは足さない。
 
-保存先は `~/Library/Application Support/vox/models/haas-v1-q4/`。対話モデルのファイル名は `Haas-616M-ja-v1.0-dialogue-Q4_K.gguf`。取得し直すときはVoxを終了して対象のファイルを退避する。録音は `recordings/` にモデルを問わず録音全体として残り、JSONの `speech_model` にモデル識別子を記録する。Haasの `segments` は音声窓の時刻を示す。録音の7日・500MiBの回収はモデルには適用しない。
+保存先は `~/Library/Application Support/vox/models/haas-v1-q4/`。対話モデルのファイル名は `Haas-616M-ja-v1.0-dialogue-Q4_K.gguf`。取得し直すときはVoxを終了して対象のファイルを退避する。録音は `recordings/` にモデルを問わず録音全体として残り、JSONの `speech_model` にモデル識別子を記録する。HaasとCohereの `segments` は音声窓の時刻を示す。録音の7日・500MiBの回収はモデルには適用しない。
 
 ### dictionary.tsv（`Sources/VoxCore/Transcript/DictionaryPass.swift`、ADR-019）
 

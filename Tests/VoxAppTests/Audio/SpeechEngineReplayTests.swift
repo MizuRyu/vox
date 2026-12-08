@@ -13,7 +13,20 @@ struct SpeechEngineReplayTests {
     .timeLimit(.minutes(3)), arguments: SpeechEngine.allCases)
   func pacedAudio(engine: SpeechEngine) async throws {
     let path = try #require(ProcessInfo.processInfo.environment["VOX_ENGINE_REPLAY_AUDIO"])
-    let recognizer: any SpeechRecognizer = engine == .haas ? HaasSpeechRecognizer() : AppleSpeechRecognizer()
+    let recognizer: any SpeechRecognizer
+    if let model = SpeechModelAsset.model(for: engine) {
+      if let root = ProcessInfo.processInfo.environment["VOX_ENGINE_REPLAY_ASSETS"] {
+        let assets = HaasAssets(root: URL(fileURLWithPath: root), recognitionModel: model)
+        let worker = HaasWorker(assets: assets, prepareAssets: { _, progress in
+          try await assets.prepare(allowDownload: false, onProgress: progress)
+        })
+        recognizer = HaasSpeechRecognizer(model: model, worker: worker)
+      } else {
+        recognizer = HaasSpeechRecognizer(model: model)
+      }
+    } else {
+      recognizer = AppleSpeechRecognizer()
+    }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("vox-engine-replay-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let writer = try #require(RecordingStore(root: root).makeWriter())

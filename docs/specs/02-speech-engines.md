@@ -2,19 +2,19 @@
 
 採用している認識エンジン、その実測値と制約、比較して却下した候補。
 
-最終確認日: 2026-11-27（既定モデルの変更。[ADR-036](../adr/036-haas-ja-dialogue-q4.md)）
+最終確認日: 2026-12-09（[ADR-040](../adr/040-cohere-transcribe-2-models.md)）
 
 ## いま動いているもの
 
-既定は **Haas-ja-v1.0-dialogue Q4_K**。設定画面「音声認識」または `settings.json` の `speech_engine` で `haas` / `apple` を選ぶ。録音開始時に固定し、変更は次の録音から反映する。設定に項目がなければ `haas` を使う。HaasとAppleの実利用での精度順位は未確定である。
+既定は **Haas-ja-v1.0-dialogue Q4_K**。設定画面「音声認識」または `settings.json` の `speech_engine` で `haas` / `cohere-2b` / `cohere-nano` / `apple` を選ぶ。録音開始時に固定し、変更は次の録音から反映する。設定に項目がなければ `haas` を使う。HaasとAppleの実利用での精度順位は未確定である。
 
 ### Haas
 
 | 項目 | 値 |
 |---|---|
 | モデル | `dena-ai/Haas-ja-v1.0-dialogue`、GGUF Q4_K、351,901,216バイト |
-| モデル識別子 | `haas-v1.0-dialogue-q4_k-speech.cpp-0.10.0` |
-| 実行 | speech.cpp v0.10.0 のローカル子プロセス。Metal エンコーダー / CPU デコーダー、4スレッド |
+| モデル識別子 | `haas-v1.0-dialogue-q4_k-speech.cpp-0.14.0` |
+| 実行 | speech.cpp v0.14.0 のローカル子プロセス。Metal エンコーダー / CPU デコーダー、4スレッド |
 | 音声 | 16kHz / Int16 / mono。入力・保存は Apple と同じ SpeechLane の経路 |
 | 途中結果 | 500ms 間隔で発話区間を再認識。処理中に要求を積まず、新しい発話がなければ更新しない |
 | 発話検出 | Silero VAD v6.2、CPU 1スレッド。新着音声だけを判定。重み1,238,624 bytes |
@@ -22,12 +22,23 @@
 | 区切り | Sileroの発話終端から700ms以上の無音、ファイル検索、終了時。連続発話は最大12秒で静かな位置を選ぶ。表示済みの区間より前には戻さない |
 | モデル保存先 | `~/Library/Application Support/vox/models/haas-v1-q4/Haas-616M-ja-v1.0-dialogue-Q4_K.gguf`。未取得時にGitHub Releaseから取得し、SHA256を検証 |
 | 待機 | 取得済みモデルを起動時に先読みし、確定・通常の破棄後も保持。先読みはダウンロードもマイクの起動も行わない |
-| 解放 | Appleへの切り替え、Vox終了、異常や推論中止でワーカーの停止が必要なとき。Haas選択中はアイドルに戻ると先読みし直す |
+| 解放 | 別モデルへの切り替え、Vox終了、異常や推論中止でワーカーの停止が必要なとき。Haas選択中はアイドルに戻ると先読みし直す |
 | ネットワーク | 未取得・検証失敗時の実行ファイルと重みの取得に使用。音声も本文も外へ送らない |
 
-旧Haas-ja-v1.0 Q4_Kからの更新時は、検証済みのspeech.cpp v0.10.0、ライブラリ、Silero VADモデルを再利用する。対話モデルは新しいファイルとして取得する。実録音40本の比較で対話モデルは句読点をより多く出力し、別の量子化比較でQ4_KはQ8_0よりピークRSSが約305MiB小さかった。測定条件と候補の比較は[ADR-036](../adr/036-haas-ja-dialogue-q4.md)。
+v0.10.0からの更新時はv0.14.0の実行ファイルを取得し、取得済みのHaas対話モデルとSilero VADを検証して再利用する。実録音40本の比較で対話モデルは句読点をより多く出力し、別の量子化比較でQ4_KはQ8_0よりピークRSSが約305MiB小さかった。測定条件と候補の比較は[ADR-036](../adr/036-haas-ja-dialogue-q4.md)。
 
 旧Haas-ja-v1.0 Q4_KとAppleの比較では、M4・32GBでHaasワーカーのピークRSSは約473MiB。保存音声40本の推定CERはApple 2.27% / 旧Haas 8.45%、合成音声16本はApple 8.47% / 旧Haas 4.24%だった。判断と測定条件は[ADR-032](../adr/032-switchable-haas-and-apple.md)。
+
+### Cohere Transcribe 2.0 / Nano
+
+| 設定値 | 固定するQ4_Kの重み | バイト数 |
+|---|---|---:|
+| `cohere-2b` | `cohere-transcribe-2.1B-v2.0-Q4_K.gguf` | 1,223,161,888 |
+| `cohere-nano` | `cohere-transcribe-456M-v2.0-Q4_K.gguf` | 266,591,104 |
+
+両モデルともHaasと同じ録音・VAD・再認識・確定経路を使う。実行ファイルとSilero VADは共有し、固定リビジョンの認識モデルだけを個別に取得する。起動引数は `worker MODEL --threads 4 --language ja --transcript-mode verbatim`。認識要求の `keywords` は省略し、辞書は確定後の表記置換で適用する。モデル切替時は前のワーカーの終了を待ち、次に選んだモデルだけをロードする。[ADR-040](../adr/040-cohere-transcribe-2-models.md)
+
+ワーカーが生成上限の `model_limit` を返した場合、部分本文を破棄し、送信したPCMをフレーム境界で二分して各区間を1回ずつ再認識する。再度上限に達した区間の本文は採用しない。1フレームは分割できないため再認識を省略する。後続の音声は同じワーカーへ送る。
 
 ### Haasの無発話対策とセッション用語
 
@@ -152,12 +163,14 @@ M0 の測定ハーネス（`vox-m0`）には Apple と Nemotron の両方が実�
 
 ## モデルのアダプター化
 
-**入れない（[ADR-018](../adr/018-no-engine-switch.md)）。** 以下は検討の記録で、着手の予定ではない。
+以下はAppleとNemotronの切替を見送った時点の記録。[ADR-018](../adr/018-no-engine-switch.md)
+
+現行の実装では `SpeechLane` が `SpeechRecognizer` を使い、Appleとspeech.cppを切り替える。[ADR-032](../adr/032-switchable-haas-and-apple.md) / [ADR-040](../adr/040-cohere-transcribe-2-models.md)
 
 **本当の価値は「辞書がデコード段で効くモデルを試せること」**にある。認識後の置換（[05](05-text-postprocessing.md) の L2）より原理的に強い。
 Apple の語彙指定は `SpeechTranscriber` に効かないので（[ADR-030](../adr/030-apple-vocabulary-hints-not-adopted.md)）、Apple のままではこの道が閉じている。
 
-現状は `SpeechLane` が Apple に直結していて、差し替え可能な境界になっていない。
+当時は `SpeechLane` がAppleに直結していた。
 やるなら `SpeechEngine` プロトコル（`start` / `feed` / `finalize` / `results`）を切り出し、Apple と Nemotron の 2 実装を置く。
 M0 のハーネスに両方あるので、そこから移植できる。
 
@@ -208,7 +221,7 @@ FluidAudio v0.16.1 時点の再確認（判断は変わらず、数字と前提�
 | 知りたいこと | 見る場所 |
 |---|---|
 | なぜ Apple を選んだか、何を却下したか | [ADR-010](../adr/010-speed-metric-axis-a-apple.md)、[ADR-003](../adr/003-confirm-lane-parakeet-ja.md) |
-| なぜエンジンを切り替えられるようにしないか | [ADR-018](../adr/018-no-engine-switch.md) |
+| Nemotronへの切替を見送った理由 | [ADR-018](../adr/018-no-engine-switch.md) |
 | `.fastResults` を突き止めた経緯（誤った仮説 3 つと反証） | [ADR-007](../adr/007-latency-measurement-method.md)（測定記録は非公開） |
 | 遅延と CER の生データ | 非公開（端末情報を含むため公開リポジトリに含めない） |
 | 二段構成（速報 + 確定）の設計 | [01 要件](01-requirements.md) |

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 vox — macOS 専用の日本語音声入力 HUD（Swift 6.2 / SwiftPM、macOS 26+ / Apple Silicon）。
-Haas Q4（既定）または Apple `SpeechTranscriber` でローカル認識し、HUD で手入力・ファイルパス挿入を混ぜ、確定時に元のアプリへ貼り付ける。
+Haas Q4（既定）、Cohere Transcribe 2.0の2B Q4・Nano Q4、または Apple `SpeechTranscriber` でローカル認識し、HUD で手入力・ファイルパス挿入を混ぜ、確定時に元のアプリへ貼り付ける。
 
 ## 仕様とガイドライン
 
