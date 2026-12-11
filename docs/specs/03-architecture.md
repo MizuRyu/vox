@@ -101,6 +101,12 @@ AUHAL からは機器のサンプルレートとチャンネル数の float32 �
 パレット内では `↑` `↓` で選択、`Enter` でパスを挿入して閉じ、`esc` で挿入せず閉じる。録音は継続する。
 `Enter` はパレットの中でしか使いません。
 
+### 破棄した本文の復元
+
+`VoxController` は破棄を受け付けた時点で HUD の `head + tentative + tail` を `DiscardedTranscript` に渡す。空白・改行以外の文字があるときだけ、表示されていた全文で前の 1 件を置き換える。録音の終了処理を待たずに取得し、元の録音の履歴・計測・録音ファイルは残さない。
+
+退避本文がある間だけ、メニューバーにコピーと録音再開の項目を表示する。コピーは共有クリップボードに文字列を置く。再開は権限確認中以外の待機時に限り、`captureMenuTarget()` で固定したアプリを通常の録音開始処理に渡す。HUD の `head` を退避本文で初期化し、カーソルを UTF-16 で数えた末尾に置く。コピー・再開・確定は退避本文を消費しない。
+
 ### 押している間だけ録音（[ADR-037](../adr/037-hold-to-talk-key.md)、[ADR-039](../adr/039-hold-to-talk-any-shortcut.md)）
 
 `hold_key` は `HoldShortcut`（VoxCore）に解釈する。修飾キー名なら `.modifier(HoldKey)`、それ以外は録音キーと同じ規則の組み合わせ `.chord(HotkeyBinding)`。録音キー・ファイル検索キーと同じ組み合わせは `HotkeySettings.resolved` が、`Esc` を含む組み合わせは `HoldShortcut.parse` が弾く。

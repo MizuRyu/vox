@@ -48,6 +48,7 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 | `swift build --product Vox` | アプリ本体のビルド。起動しない |
 | `swift test --no-parallel`（VoxCoreTests / VoxAppTests） | 文字順序・編集・フィラー・検索・直列化・送出手順（VoxCore）と、設定の保存・HUD の描画・pasteboard・パレットの再描画・常駐（VoxApp） |
 | `swift test --no-parallel --filter 'StoreTests'` | 一部だけを走らせる例。`--filter` は型名・テスト名の正規表現 |
+| `swift test --no-parallel --filter 'DiscardedTranscriptTests\|discardedTextMenuItems\|discardedTextRecordingStart'` | 破棄本文の保持、メニューの表示・有効状態・操作、再開時の対象と HUD 本文・カーソルの初期化 |
 | `swift test --no-parallel --filter 'TranscriptEditorTests\|CaretTests\|SectionTests'` | カーソル位置への音声挿入、途中結果と手入力の保持、IME変換中の認識結果の保留、UTF-16の差分置換。ウィンドウ表示・マイク・キー送出なし |
 | `swift test --no-parallel --filter 'MicrophoneInputTests\|MicrophoneTests\|InputConfigurationTests\|SettingsViewTests\|recordingSessionSnapshot'` | 入力選択・設定の保存と固定・合成 Audio Unit の構成検証・全選択肢のオフスクリーン描画。マイクを開かない |
 | `just tooling-test` | pre-commit フック・配布・署名の隔離検査と、skill のスクリプト（`vox-add-dictionary` の `dictionary.py`、`vox-debug` の `voxlog.py`、`vox-input-habits` の `habits.py`）を合成データで叩く `Tests/Tooling/*-script-tests.sh` |
@@ -167,7 +168,7 @@ swift run Vox
 | アプリの計測 | `benchmarks/m1/metrics.jsonl`（Git 対象外） |
 | M0 の音声・モデル・結果 | `benchmarks/m0/audio/`、`models/`、`results/`（Git 対象外） |
 
-診断ログへの発話本文は既定オフです。`--log-text` を明示した場合だけ確定本文が残ります。履歴保存は別機能として継続します。履歴・計測・検索フォルダのファイルは regular file・所有者・リンク数を検証して 0600 で開きます（`folders.json` は追記ではなく全文の書き直しです）。既存の共有親ディレクトリの権限は変更しません。診断ログ（`vox/logs/vox.log`）は、`vox` と `logs` の所有者が自分であれば、ほかのツールが 0755 で作っていても 0700 に締めて書きます。不要な履歴・ログは本体を停止してから該当ファイルを削除できます。
+診断ログへの発話本文は既定オフです。`--log-text` を明示した場合だけ確定本文が残ります。破棄した本文から再開した回の確定本文は、この指定時も診断ログから除外します。履歴保存は別機能として継続します。履歴・計測・検索フォルダのファイルは regular file・所有者・リンク数を検証して 0600 で開きます（`folders.json` は追記ではなく全文の書き直しです）。既存の共有親ディレクトリの権限は変更しません。診断ログ（`vox/logs/vox.log`）は、`vox` と `logs` の所有者が自分であれば、ほかのツールが 0755 で作っていても 0700 に締めて書きます。不要な履歴・ログは本体を停止してから該当ファイルを削除できます。
 
 クリップボードの受領通知は第三者の読み取りでも立つため、履歴の `inserted` は受領通知だけでは true にしません。履歴の表示は末尾 1 MiB を上限にし、先頭の不完全行は除きます。省略があればその旨を表示し、全件数を推測しません。未検証の挿入は「挿入未確認」と表示します。軸 A は従来どおり受領通知までの値で、相手アプリの挿入・送信成功とは区別します。
 

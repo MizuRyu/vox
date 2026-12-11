@@ -278,11 +278,10 @@ final class HudPanel {
     panel.orderOut(nil)
   }
 
-  func reset(status: String, preparation: SpeechPreparationStage? = nil) {
-    model.status = status
-    model.preparation = preparation
-    // T21。head / tentative / tail をまとめて空にする。前の回を持ち越さない。
+  func prepareForRecording(initialText: String) {
+    model.preparation = .startingCapture
     model.clearText()
+    model.head = initialText
     model.notice = nil
     model.resetAttachments()
     model.level = 0

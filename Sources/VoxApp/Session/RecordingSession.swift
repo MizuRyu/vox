@@ -23,6 +23,7 @@ final class RecordingSession {
   let dictionary: DictionaryTable
   /// R16。トグル ON 時の前面アプリ。確定までここに固定する。
   let target: NSRunningApplication?
+  let resumedFromDiscard: Bool
   let injectionTarget: CapturedInjectionTarget?
   /// R17 の `raw_text` 用。フィラー除去前の committed と tentative。
   var rawCommitted = ""
@@ -53,9 +54,10 @@ final class RecordingSession {
 
   init(
     toggleOnMilliseconds: Double, settings: SettingsCoordinator, dictionary: DictionaryTable,
-    target: NSRunningApplication?, handsFree: HandsFreePolicy? = nil
+    target: NSRunningApplication?, handsFree: HandsFreePolicy? = nil, resumedFromDiscard: Bool = false
   ) {
     self.handsFree = handsFree
+    self.resumedFromDiscard = resumedFromDiscard
     autoEnterEnabled = settings.autoEnterEnabled
     autoEnterUnverified = settings.autoEnterUnverified
     keepTextOnClipboard = settings.keepTextOnClipboard

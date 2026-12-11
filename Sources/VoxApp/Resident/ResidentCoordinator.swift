@@ -30,8 +30,9 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   private var hotkeyEnableTask: Task<Void, Never>?
   private var hotkeyEnableTaskID: UInt64 = 0
   private var retryHotkeyEnableAfterCurrentTask = false
-  private var pendingMenuPrimaryActionTask: Task<Void, Never>?
-  private var pendingMenuPrimaryActionTaskID: UInt64 = 0
+  private var menuTargetApplication: NSRunningApplication?
+  private var pendingMenuActionTask: Task<Void, Never>?
+  private var pendingMenuActionTaskID: UInt64 = 0
   private var controllerStarted = false
   private var lastSetupPermissions: SetupPermissions?
 
@@ -108,10 +109,12 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
 
   @MainActor
   private func wireStatusItem(_ status: StatusItemController, controller: VoxController) {
-    status.onMenuWillOpen = { [weak controller] in controller?.captureMenuTarget() }
+    status.onMenuWillOpen = { [weak self] in self?.captureMenuTarget() }
     status.onShowSettings = { [weak self] in self?.settings.show() }
-    status.onPrimaryAction = { [weak self, weak controller] in
-      self?.requestPermissionsAndPerformPrimary(using: controller)
+    status.hasDiscardedText = { [weak controller] in controller?.hasDiscardedText == true }
+    status.onCopyDiscardedText = { [weak controller] in controller?.copyDiscardedText() }
+    status.onRecordingAction = { [weak self, weak controller] action in
+      self?.performRecordingAction(action, using: controller)
     }
     status.onRequestPermissions = { [weak self] in self?.showSetup() }
     status.onQuit = { NSApplication.shared.terminate(nil) }
@@ -304,9 +307,9 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
     hotkeyEnableTaskID &+= 1
     hotkeyEnableTask?.cancel()
     hotkeyEnableTask = nil
-    pendingMenuPrimaryActionTaskID &+= 1
-    pendingMenuPrimaryActionTask?.cancel()
-    pendingMenuPrimaryActionTask = nil
+    pendingMenuActionTaskID &+= 1
+    pendingMenuActionTask?.cancel()
+    pendingMenuActionTask = nil
   }
 
   private func showSetup() {
@@ -447,12 +450,24 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
     NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in }
   }
 
-  private func requestPermissionsAndPerformPrimary(using controller: VoxController?) {
+  private func captureMenuTarget() {
+    let candidate = NSWorkspace.shared.frontmostApplication
+    menuTargetApplication = ResidentTargetPolicy.isEligible(
+      bundleIdentifier: candidate?.bundleIdentifier) ? candidate : nil
+  }
+
+  private func takeMenuTarget() -> NSRunningApplication? {
+    defer { menuTargetApplication = nil }
+    return menuTargetApplication
+  }
+
+  private func performRecordingAction(_ action: RecordingMenuAction, using controller: VoxController?) {
     guard let controller, controllerStarted, !isTerminating, !executableInvalidated,
       integrityMonitor?.isValid ?? true, !permissionRequestInFlight
     else { return }
+    guard action == .primary || controller.residentPhase == .idle else { return }
     if ResidentPermissionPolicy.primaryAction(for: controller.residentPhase) == .performImmediately {
-      _ = controller.performMenuPrimaryAction()
+      _ = controller.performMenuAction(action, target: nil)
       return
     }
     guard currentSetupPermissions().isComplete else {
@@ -460,25 +475,25 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
       return
     }
     if controller.isHotkeysRunning {
-      if !controller.performMenuPrimaryAction() {
+      if !controller.performMenuAction(action, target: takeMenuTarget()) {
         showMissingPasteTargetError()
       }
       return
     }
-    guard pendingMenuPrimaryActionTask == nil else { return }
-    guard let capturedTarget = controller.takeMenuTarget() else {
+    guard pendingMenuActionTask == nil else { return }
+    guard let capturedTarget = takeMenuTarget() else {
       showMissingPasteTargetError()
       return
     }
-    pendingMenuPrimaryActionTaskID &+= 1
-    let taskID = pendingMenuPrimaryActionTaskID
-    pendingMenuPrimaryActionTask = Task { @MainActor [weak self, weak controller] in
+    pendingMenuActionTaskID &+= 1
+    let taskID = pendingMenuActionTaskID
+    pendingMenuActionTask = Task { @MainActor [weak self, weak controller] in
       defer {
-        if self?.pendingMenuPrimaryActionTaskID == taskID { self?.pendingMenuPrimaryActionTask = nil }
+        if self?.pendingMenuActionTaskID == taskID { self?.pendingMenuActionTask = nil }
       }
       guard let self, let controller else { return }
       guard await self.verifyHotkeysReady(requireMicrophone: true),
-        !Task.isCancelled, self.pendingMenuPrimaryActionTaskID == taskID
+        !Task.isCancelled, self.pendingMenuActionTaskID == taskID
       else { return }
       do {
         guard try self.performIfHotkeysAllowed({ try controller.enableHotkeys() }) else { return }
@@ -489,7 +504,7 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
       }
       // 検証待ちの間に別経路で録音が始まっていたら、開始要求で他人の録音を確定させない。
       guard controller.residentPhase == .idle else { return }
-      if !controller.performMenuPrimaryAction(target: capturedTarget) {
+      if !controller.performMenuAction(action, target: capturedTarget) {
         self.showMissingPasteTargetError()
       }
     }

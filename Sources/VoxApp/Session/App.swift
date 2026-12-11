@@ -46,7 +46,8 @@ final class VoxController {
   private(set) var recording: RecordingSession?
   private var levelTask: Task<Void, Never>?
   private var isShuttingDown = false
-  private var menuTargetApplication: NSRunningApplication?
+  private var discardedTranscript = DiscardedTranscript()
+  var hasDiscardedText: Bool { discardedTranscript.text != nil }
 
   /// 未実装 sigil の表示を戻すタスク。HUD の表示都合なので録音 1 回分には含めない。
   private var sigilNoticeTask: Task<Void, Never>?
@@ -143,34 +144,24 @@ final class VoxController {
     }
   }
 
-  func captureMenuTarget() {
-    let candidate = NSWorkspace.shared.frontmostApplication
-    menuTargetApplication = ResidentTargetPolicy.isEligible(
-      bundleIdentifier: candidate?.bundleIdentifier) ? candidate : nil
-  }
-
-  func takeMenuTarget() -> NSRunningApplication? {
-    defer { menuTargetApplication = nil }
-    return menuTargetApplication
-  }
-
   @discardableResult
-  func performMenuPrimaryAction() -> Bool {
-    performMenuPrimaryAction(target: state == .idle ? takeMenuTarget() : nil)
-  }
-
-  @discardableResult
-  func performMenuPrimaryAction(target: NSRunningApplication?) -> Bool {
+  func performMenuAction(_ action: RecordingMenuAction, target: NSRunningApplication?) -> Bool {
     switch state {
     case .idle:
-      guard let target else { return false }
-      begin(toggleOnMilliseconds: voxNowMilliseconds(), targetOverride: target)
+      guard let start = action.startParameters(target: target, discarded: discardedTranscript) else { return false }
+      begin(toggleOnMilliseconds: voxNowMilliseconds(), targetOverride: start.target, initialText: start.initialText)
       return true
     case .recording:
+      guard action == .primary else { return false }
       finish(toggleOffMilliseconds: voxNowMilliseconds())
       return true
     case .starting, .finishing: return false
     }
+  }
+
+  func copyDiscardedText() {
+    guard let text = discardedTranscript.text else { return }
+    injector.copyToClipboard(text: text)
   }
 
   /// ADR-022。ほかのアプリからの録音操作。受け付けなかった理由を返す（nil は受け付けた）。
@@ -239,6 +230,7 @@ final class VoxController {
       }
       switch state {
       case .starting:
+        discardedTranscript.remember(hud.model.transcript.text)
         recording?.cancelRequested = true
         recording?.task?.cancel()
         voxLog("escape queued state=starting")
@@ -327,13 +319,15 @@ final class VoxController {
         hud.model.commitFinal(clean(delta, into: recording, completesSentence: completesSentence))
       }
     } else {
-      // 追記専用の契約が破れた場合（想定外）。全文を作り直す。
+      // この録音の認識結果から、復元・編集された本文は再構築できない。
       voxLog(
         "committed_not_append_only length=\(committed.count) "
           + "previous=\(recording.rawCommitted.count)")
       // 作り直した回は除去数も数え直す（差分ぶんを足したままにしない）。
-      recording.metrics?.fillerRemovedCount = 0
-      hud.model.head = clean(committed, into: recording)
+      if !recording.resumedFromDiscard {
+        recording.metrics?.fillerRemovedCount = 0
+        hud.model.head = clean(committed, into: recording)
+      }
     }
     recording.rawCommitted = committed
     recording.rawTentative = tentative
@@ -361,7 +355,7 @@ final class VoxController {
   /// `reloadSettings` は、呼び出し側が直前に読んだ設定で判定した時だけ false（同じ読み込みで始める）。
   private func begin(
     toggleOnMilliseconds: Double, targetOverride: NSRunningApplication?,
-    handsFree: HandsFreePolicy? = nil, reloadSettings: Bool = true
+    handsFree: HandsFreePolicy? = nil, reloadSettings: Bool = true, initialText: String = ""
   ) {
     guard !isShuttingDown else { return }
     if reloadSettings { settings.reload() }
@@ -374,9 +368,9 @@ final class VoxController {
       bundleIdentifier: frontmost?.bundleIdentifier) ? frontmost : nil)
     let recording = RecordingSession(
       toggleOnMilliseconds: toggleOnMilliseconds, settings: settings,
-      dictionary: dictionary.load(), target: target, handsFree: handsFree)
+      dictionary: dictionary.load(), target: target, handsFree: handsFree, resumedFromDiscard: !initialText.isEmpty)
     self.recording = recording
-    hud.reset(status: SpeechPreparationStage.startingCapture.title, preparation: .startingCapture)
+    hud.prepareForRecording(initialText: initialText)
     hud.show()
     voxLog("target_app fixed=\(target?.bundleIdentifier ?? "-")")
     recording.task = Task { @MainActor in
@@ -432,6 +426,7 @@ final class VoxController {
 
   private func discard() {
     guard let recording else { return }
+    discardedTranscript.remember(hud.model.transcript.text)
     state = .finishing
     hud.model.isRecording = false
     stopLevelUpdates()
@@ -599,7 +594,7 @@ extension VoxController {
         // T21。並びは head + tentative + tail（打った分は淡色の後ろ）。
         let text = hud.model.transcript.text
         recording.metrics?.finalTextLength = text.count
-        if VoxConfig.logFinalText {
+        if VoxConfig.logFinalText && !recording.resumedFromDiscard {
           voxLog("final_text \(text.replacingOccurrences(of: "\n", with: "\\n"))")
         }
 

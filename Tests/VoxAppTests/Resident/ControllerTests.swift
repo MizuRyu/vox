@@ -25,7 +25,8 @@ func residentControllerChecks() async throws {
     settings: settings)
 
   #expect(controller.residentPhase == .idle, "a fresh controller is not idle")
-  #expect(!controller.performMenuPrimaryAction(), "idle menu action ran without a captured target")
+  #expect(!controller.performMenuAction(.primary, target: nil), "idle menu action ran without a captured target")
+  #expect(!controller.performMenuAction(.resumeDiscarded, target: nil))
 
   try controller.start(enableHotkeys: false)
 

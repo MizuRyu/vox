@@ -2,9 +2,24 @@ import AppKit
 import ServiceManagement
 import VoxCore
 
+enum RecordingMenuAction {
+  case primary, resumeDiscarded
+
+  func startParameters(target: NSRunningApplication?, discarded: DiscardedTranscript)
+    -> (target: NSRunningApplication, initialText: String)? {
+    guard let target else { return nil }
+    switch self {
+    case .primary: return (target, "")
+    case .resumeDiscarded: return discarded.text.map { (target, $0) }
+    }
+  }
+}
+
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
-  var onPrimaryAction: (() -> Void)?
+  var onRecordingAction: ((RecordingMenuAction) -> Void)?
+  var hasDiscardedText: (() -> Bool)?
+  var onCopyDiscardedText: (() -> Void)?
   var onShowSettings: (() -> Void)?
   var onRequestPermissions: (() -> Void)?
   var onQuit: (() -> Void)?
@@ -13,10 +28,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   var onSetDiagnosticsEnabled: ((Bool) -> Void)?
   var logURL: (() -> URL?)?
 
-  private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-  private let menu = NSMenu()
+  private let statusItem: NSStatusItem?
   private let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   private let primary = NSMenuItem(title: "", action: #selector(runPrimary), keyEquivalent: "")
+  private let copyDiscarded = NSMenuItem(
+    title: "直前に破棄した本文をコピー", action: #selector(copyDiscardedText), keyEquivalent: "")
+  private let resumeDiscarded = NSMenuItem(
+    title: "直前に破棄した本文から録音を再開", action: #selector(resumeDiscardedText), keyEquivalent: "")
   private let permissions = NSMenuItem(
     title: "権限を確認…", action: #selector(requestPermissions), keyEquivalent: "")
   private let login = NSMenuItem(
@@ -30,17 +48,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   private var phase: ResidentPhase = .idle
   private var permissionRequestInFlight = false
 
-  override init() {
+  init(
+    menu: NSMenu = NSMenu(),
+    statusItem: NSStatusItem? = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+  ) {
+    self.statusItem = statusItem
     super.init()
-    statusItem.button?.image = NSImage(
+    statusItem?.button?.image = NSImage(
       systemSymbolName: "waveform", accessibilityDescription: "Vox")
-    statusItem.button?.toolTip = "Vox（待機中）"
+    statusItem?.button?.toolTip = "Vox（待機中）"
     menu.autoenablesItems = false
     status.isEnabled = false
     menu.delegate = self
-    for item in [primary, permissions, login, diagnostics] { item.target = self }
+    for item in [primary, copyDiscarded, resumeDiscarded, permissions, login, diagnostics] { item.target = self }
     menu.addItem(status)
     menu.addItem(primary)
+    menu.addItem(copyDiscarded)
+    menu.addItem(resumeDiscarded)
     menu.addItem(permissions)
     menu.addItem(NSMenuItem.separator())
     menu.addItem(NSMenuItem(title: "設定…", action: #selector(showSettings), keyEquivalent: ","))
@@ -55,7 +79,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     quit.keyEquivalentModifierMask = [.command]
     quit.target = self
     menu.addItem(quit)
-    statusItem.menu = menu
+    statusItem?.menu = menu
     update(phase: .idle)
     NotificationCenter.default.addObserver(
       self, selector: #selector(screenParametersChanged(_:)),
@@ -66,6 +90,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   /// 項目の位置と可視性は OS が決める（Vox は矩形を計算しない）。
   /// 画面外に置かれた回を後から確かめられるよう、配置が変わりうる契機で座標だけ残す。
   func logFrames(reason: String) {
+    guard let statusItem else { return }
     voxLog(
       StatusItemDiagnostics.framesLine(
         reason: reason, visible: statusItem.isVisible,
@@ -89,8 +114,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     primary.title = ResidentPresentation.primaryActionTitle(for: phase)
     primary.isEnabled = !permissionRequestInFlight && ResidentPresentation.canToggleRecording(in: phase)
     permissions.isHidden = phase != .permissionRequired && phase != .error
-    statusItem.button?.toolTip = "Vox（\(title)）"
-    statusItem.button?.image = NSImage(
+    refreshRecoveryItems()
+    statusItem?.button?.toolTip = "Vox（\(title)）"
+    statusItem?.button?.image = NSImage(
       systemSymbolName: phase == .recording ? "waveform.circle.fill" : "waveform",
       accessibilityDescription: "Vox（\(title)）")
   }
@@ -106,12 +132,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     permissionRequestInFlight = inFlight
     primary.isEnabled = !inFlight && ResidentPresentation.canToggleRecording(in: phase)
     permissions.isEnabled = !inFlight
+    refreshRecoveryItems()
   }
 
   func menuWillOpen(_ menu: NSMenu) {
     onMenuWillOpen?()
+    refreshRecoveryItems()
     refreshLoginItem()
     diagnostics.state = diagnosticsEnabled?() == true ? .on : .off
+  }
+
+  private func refreshRecoveryItems() {
+    let available = hasDiscardedText?() == true
+    copyDiscarded.isHidden = !available
+    resumeDiscarded.isHidden = !available
+    resumeDiscarded.isEnabled = available && phase == .idle && !permissionRequestInFlight
   }
 
   private func refreshLoginItem() {
@@ -140,9 +175,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     if phase == .permissionRequired {
       onRequestPermissions?()
     } else {
-      onPrimaryAction?()
+      onRecordingAction?(.primary)
     }
   }
+  @objc private func copyDiscardedText() { onCopyDiscardedText?() }
+  @objc private func resumeDiscardedText() { onRecordingAction?(.resumeDiscarded) }
   @objc private func requestPermissions() { onRequestPermissions?() }
   @objc private func showSettings() { onShowSettings?() }
   @objc private func quit() { onQuit?() }
