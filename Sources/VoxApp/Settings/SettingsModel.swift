@@ -17,6 +17,7 @@ public final class SettingsModel: ObservableObject {
   @Published public var externalControlEnabled = false
   @Published public var recordingSaveEnabled = false
   @Published public var keepTextOnClipboard = true
+  @Published public var rememberHudPosition = true
   @Published public var errorMessage: String?
   @Published public var savedMessage: String?
   @Published public private(set) var loadFailed = false
@@ -197,6 +198,7 @@ public final class SettingsModel: ObservableObject {
     externalControlEnabled = original.externalControlEnabled
     recordingSaveEnabled = original.recordingSaveEnabled
     keepTextOnClipboard = original.keepTextOnClipboard
+    rememberHudPosition = original.rememberHudPosition
   }
 
   public func resetDraft() {
@@ -211,6 +213,7 @@ public final class SettingsModel: ObservableObject {
     externalControlEnabled = false
     recordingSaveEnabled = false
     keepTextOnClipboard = true
+    rememberHudPosition = true
     resetting = true
     savedMessage = nil
   }
@@ -229,7 +232,7 @@ public final class SettingsModel: ObservableObject {
         voiceProcessingEnabled: voiceProcessingEnabled, microphoneInput: microphoneInput,
         speechEngine: speechEngine, externalControlEnabled: externalControlEnabled,
         recordingSaveEnabled: recordingSaveEnabled,
-        keepTextOnClipboard: keepTextOnClipboard)
+        keepTextOnClipboard: keepTextOnClipboard, rememberHudPosition: rememberHudPosition)
       // A CLI override is not editable here and must never become a persisted preference.
       if overrides.toggle != nil { settings.toggleKey = original.toggleKey }
       if overrides.palette != nil { settings.paletteKey = original.paletteKey }

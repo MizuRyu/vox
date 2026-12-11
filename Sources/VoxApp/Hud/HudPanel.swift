@@ -40,13 +40,17 @@ private struct LevelMeter: View {
 
 struct HudView: View {
   @ObservedObject var model: HudModel
+  var onDrag: () -> Void = {}
+
+  private var windowDrag: some Gesture {
+    WindowDragGesture().onChanged { _ in onDrag() }
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
         // T19。状態表示・波形・その右の余白（= 右上のボタン以外の上段全体）が展開/畳みの当たり判定。
         // ボタンと当たり判定を重ねない（重ねるとボタンを押したときに二重に効く恐れがある）。
-        // ドラッグでウィンドウは動かさない（`isMovableByWindowBackground` は false のまま）。
         HStack(spacing: 10) {
           if model.preparation != nil {
             ProgressView().controlSize(.small)
@@ -62,7 +66,8 @@ struct HudView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 18)
         .contentShape(Rectangle())
-        .onTapGesture { model.toggleExpanded() }
+        .gesture(windowDrag.exclusively(before: TapGesture().onEnded { model.toggleExpanded() }))
+        .allowsWindowActivationEvents()
         Button {
           model.onSettings?()
         } label: {
@@ -92,6 +97,7 @@ struct HudView: View {
       Group {
         if let notice = model.notice {
           Text(notice)
+            .allowsHitTesting(false)
             .font(.system(size: 13))
             .foregroundStyle(.secondary)
         } else {
@@ -129,11 +135,17 @@ struct HudView: View {
         }
         Spacer(minLength: 0)
       }
+      .allowsHitTesting(false)
     }
     .padding(.horizontal, 18)
     .padding(.vertical, 14)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .background(.regularMaterial)
+    .background {
+      Rectangle()
+        .fill(.regularMaterial)
+        .gesture(windowDrag)
+        .allowsWindowActivationEvents()
+    }
   }
 
   private func hint(_ key: String, _ label: String) -> some View {
@@ -195,6 +207,9 @@ final class VoxPanel: NSPanel {
 final class HudPanel {
   let model = HudModel()
   private let panel: VoxPanel
+  private static let originKey = "voxHudOrigin"
+  private var rememberPosition = true
+  private var wasDragged = false
 
   /// 畳んだときの高さ（mock の三段）。展開時はここから本文の分だけ伸びる。
   private static let collapsedHeight: CGFloat = 132
@@ -218,7 +233,9 @@ final class HudPanel {
     // テキストビューにクリックで caret を置けるようにマウスイベントを受ける。
     panel.ignoresMouseEvents = false
 
-    let hosting = NSHostingView(rootView: HudView(model: model))
+    let hosting = NSHostingView(rootView: HudView(model: model) { [weak self] in
+      self?.wasDragged = true
+    })
     hosting.wantsLayer = true
     hosting.layer?.cornerRadius = 14
     hosting.layer?.masksToBounds = true
@@ -228,8 +245,9 @@ final class HudPanel {
     // NSApp.activate は呼ばない。key は既に HUD が持っているので、focus だけ取り直す。
     model.onExpandedChange = { [weak self] in
       guard let self else { return }
-      reposition()
-      guard VoxConfig.textEntryEnabled, panel.isVisible else { return }
+      guard panel.isVisible else { return }
+      resize()
+      guard VoxConfig.textEntryEnabled else { return }
       panel.makeKey()
       model.focusToken += 1
     }
@@ -237,8 +255,12 @@ final class HudPanel {
 
   var isVisible: Bool { panel.isVisible }
 
-  func show() {
-    reposition()
+  func show(rememberPosition: Bool) {
+    self.rememberPosition = rememberPosition
+    wasDragged = false
+    if let visible = NSScreen.main?.visibleFrame {
+      layout(in: visible, placement: .opening(rememberPosition: rememberPosition, savedOrigin: savedOrigin))
+    }
     // orderFrontRegardless + makeKey。makeKeyAndOrderFront も NSApp.activate も呼ばない
     // （アプリを activate すると前面アプリが変わる。R14 の前提）。
     panel.orderFrontRegardless()
@@ -249,13 +271,10 @@ final class HudPanel {
   }
 
   /// T18。展開中は本文が増えたら高さを引き直す（上限は可視領域の半分）。
-  /// 1px 未満の差では触らない（tentative の更新ごとに setFrame を投げない）。
+  /// 同じ寸法・位置なら setFrame は呼ばない。
   func refreshExpandedHeight() {
-    guard model.isExpanded, panel.isVisible, let screen = NSScreen.main else { return }
-    let height = Self.expandedHeight(
-      text: model.transcript.text, width: panel.frame.width, visibleHeight: screen.visibleFrame.height)
-    guard abs(height - panel.frame.height) >= 1 else { return }
-    reposition()
+    guard model.isExpanded, panel.isVisible else { return }
+    resize()
   }
 
   /// M3。パレットを閉じたあとに key を取り直す（パレットが key を持っていった）。
@@ -274,6 +293,11 @@ final class HudPanel {
   }
 
   func hide() {
+    if rememberPosition, wasDragged {
+      let point = panel.frame.origin
+      UserDefaults.standard.set([Double(point.x), Double(point.y)], forKey: Self.originKey)
+    }
+    wasDragged = false
     resignKeyForInsertion()
     panel.orderOut(nil)
   }
@@ -293,19 +317,24 @@ final class HudPanel {
     model.resetToken += 1
   }
 
-  private func reposition() {
-    guard let screen = NSScreen.main else { return }
-    let visible = screen.visibleFrame
-    let width = min(680, visible.width - 80)
-    let height =
-      model.isExpanded
+  private var savedOrigin: CGPoint? {
+    guard let values = UserDefaults.standard.array(forKey: Self.originKey) as? [Double],
+      values.count == 2 else { return nil }
+    return CGPoint(x: values[0], y: values[1])
+  }
+
+  private func resize() {
+    guard let visible = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+    layout(in: visible, placement: .resizing(currentOrigin: panel.frame.origin))
+  }
+
+  private func layout(in visible: CGRect, placement: HudPlacement) {
+    let width = min(680, max(1, visible.width - 80))
+    let height = model.isExpanded
       ? Self.expandedHeight(text: model.transcript.text, width: width, visibleHeight: visible.height)
       : Self.collapsedHeight
-    let origin = NSPoint(
-      x: visible.midX - width / 2,
-      y: visible.minY + 24
-    )
-    panel.setFrame(NSRect(origin: origin, size: NSSize(width: width, height: height)), display: true)
+    let frame = placement.frame(in: visible, size: CGSize(width: width, height: height))
+    if panel.frame != frame { panel.setFrame(frame, display: true) }
   }
 
   /// T18。展開時の高さ。本文（3 領域の全文）が要る高さを測り、可視領域の半分を上限にする。

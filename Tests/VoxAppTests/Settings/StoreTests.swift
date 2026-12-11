@@ -9,6 +9,32 @@ import VoxCore
 @MainActor
 @Suite("Settings: 保存と編集")
 struct SettingsStoreTests {
+  @Test("HUDの位置記憶は旧設定でもオンになり、保存・再読み込み・初期化に反映される")
+  func rememberHudPosition() throws {
+    let (root, store) = fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    #expect(try store.load().rememberHudPosition)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data(#"{"schema_version":1}"#.utf8).write(to: store.url)
+    let model = SettingsModel(store: store, defaults: .standard)
+    #expect(model.rememberHudPosition)
+    model.rememberHudPosition = false
+    #expect(model.save())
+    let bytes = try Data(contentsOf: store.url)
+    let json = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    #expect(json["remember_hud_position"] as? Bool == false)
+    let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
+    #expect(!controller.rememberHudPosition)
+    model.rememberHudPosition = true
+    model.reload()
+    #expect(!model.rememberHudPosition)
+    model.resetDraft()
+    #expect(model.rememberHudPosition)
+    #expect(model.save())
+    controller.reload()
+    #expect(controller.rememberHudPosition)
+  }
+
   @Test("旧設定はHaasを使い、各モデルへの変更を保存して読み直せる", arguments: SpeechEngine.allCases)
   func speechEngineSwitching(selected: SpeechEngine) throws {
     let (root, store) = fixture()

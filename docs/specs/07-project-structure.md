@@ -11,7 +11,7 @@ Sources/
   VoxCore/               Foundation だけに依存する判定と変換。UI・プロセス起動・AppKit を持たない
     Audio/               マイクの値型、入力選択、接続方式の分類
     Attachments/         貼った画像の振り分け、ファイル名、回収の判定
-    Transcript/          本文モデル、キャレット、フィラー除去、sigil 検出、確定位置
+    Transcript/          本文モデル、キャレット、フィラー除去、sigil 検出、確定位置、HUD の配置計算
     Injection/           貼り付け前後の安全判定、自動 Enter、アクティベーション方針
     Palette/             検索対象の解釈と最近使ったフォルダ、索引と常駐索引の判定、巡回の輪、ツリー、あいまい一致、パス表記、プレビュー読み取り
     Settings/            設定の形式と検証、ショートカット表記、権限チェックリストの状態
@@ -82,7 +82,7 @@ images/                  README の画面例（合成データ）と再生成の
 |---|---|
 | Audio/ | AudioTransport, MicrophoneInput（MicrophoneDevice / MicrophoneOutput を含む）, HaasAudioWindow, HaasPreviewSchedule, SpeechGate, SpeechVocabulary |
 | Attachments/ | AttachmentPaste, AttachmentImageKind, AttachmentFileName, AttachmentRetention |
-| Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, SigilTrigger, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand |
+| Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, SigilTrigger, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand, HudPlacement |
 | Injection/ | InjectionSafety, AutoEnter, TerminalAutoEnter, ActivationPolicy |
 | Palette/ | PaletteTarget（方式の選択と ps の解釈）, ZedWorkspace, FolderHistory, PaletteSigil, FileIndex, FileTree, FuzzyMatch, FilePathFormat, BoundedFileReader |
 | Settings/ | HotkeySettings, HotkeyBinding, SettingsPresentationState, SetupPermissions |

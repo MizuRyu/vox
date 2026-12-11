@@ -371,7 +371,7 @@ final class VoxController {
       dictionary: dictionary.load(), target: target, handsFree: handsFree, resumedFromDiscard: !initialText.isEmpty)
     self.recording = recording
     hud.prepareForRecording(initialText: initialText)
-    hud.show()
+    hud.show(rememberPosition: settings.rememberHudPosition)
     voxLog("target_app fixed=\(target?.bundleIdentifier ?? "-")")
     recording.task = Task { @MainActor in
       do {

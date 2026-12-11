@@ -81,6 +81,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   public var recordingSaveEnabled: Bool
   /// ADR-027。貼り付けた後も確定本文をクリップボードに残すか（オフなら貼る前の中身に戻す）。
   public var keepTextOnClipboard: Bool
+  public var rememberHudPosition: Bool
 
   public init(
     toggleKey: String? = nil, paletteKey: String? = nil, holdKey: String? = nil,
@@ -88,7 +89,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     voiceProcessingEnabled: Bool = false, microphoneInput: MicrophoneInput = .automatic,
     speechEngine: SpeechEngine = .haas, externalControlEnabled: Bool = false,
     recordingSaveEnabled: Bool = false,
-    keepTextOnClipboard: Bool = true
+    keepTextOnClipboard: Bool = true, rememberHudPosition: Bool = true
   ) {
     self.toggleKey = toggleKey
     self.paletteKey = paletteKey
@@ -101,6 +102,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     self.externalControlEnabled = externalControlEnabled
     self.recordingSaveEnabled = recordingSaveEnabled
     self.keepTextOnClipboard = keepTextOnClipboard
+    self.rememberHudPosition = rememberHudPosition
   }
 
   enum CodingKeys: String, CodingKey {
@@ -116,6 +118,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
     case externalControlEnabled = "external_control_enabled"
     case recordingSaveEnabled = "recording_save_enabled"
     case keepTextOnClipboard = "keep_text_on_clipboard"
+    case rememberHudPosition = "remember_hud_position"
   }
 
   /// 方式の設定は廃止した。`after_paste` を選んでいた意図は「確認できなくても送る」なので、
@@ -144,6 +147,7 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
       try container.decodeIfPresent(Bool.self, forKey: .recordingSaveEnabled) ?? false
     keepTextOnClipboard =
       try container.decodeIfPresent(Bool.self, forKey: .keepTextOnClipboard) ?? true
+    rememberHudPosition = try container.decodeIfPresent(Bool.self, forKey: .rememberHudPosition) ?? true
   }
 
   public func validate() throws {

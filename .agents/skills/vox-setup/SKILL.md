@@ -80,6 +80,7 @@ macOS が再起動を求めたら Vox を終了して開き直す。ソースか
 | `speech_engine` | string | `"haas"` | 音声認識。`haas` / `cohere-2b` / `cohere-nano` / `apple`。保存後の次の録音から反映（ADR-040） |
 | `external_control_enabled` | bool | `false` | `vox://record/start` などの URL で、ほかのアプリから録音を操作できるようにする（ADR-022）。設定画面「連携」 |
 | `recording_save_enabled` | bool | `false` | 確定した録音ごとに、認識に渡した音声（wav）と本文・計測（JSON）を `recordings/` に残す（ADR-026）。設定画面「デバッグ」 |
+| `remember_hud_position` | bool | `true` | HUD をドラッグした位置に次回も表示する。オフの場合は毎回画面の中央下部に表示する。設定画面「録音画面」 |
 | `keep_text_on_clipboard` | bool | `true` | 貼り付けた後も確定本文をクリップボードに残し、履歴のアプリにも記録させる。オフなら貼る前の中身に戻す（ADR-027）。設定画面「貼り付け」 |
 
 マイクの指定は設定画面「使用するマイク」で保存する。個別指定の形式は `{"mode":"device","uid":"機器のUID"}`。UID は機器の再接続で変わりうる AudioDeviceID と区別し、診断ログには出さない。古い設定に `microphone_input` がなければ「自動」になる。macOS 全体の既定入力・既定出力は変更しない。録音中の設定変更は次の録音から反映する。

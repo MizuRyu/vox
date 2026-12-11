@@ -56,6 +56,7 @@ final class SettingsCoordinator {
   var speechEngine: SpeechEngine { controller.speechEngine }
   var externalControlEnabled: Bool { controller.externalControlEnabled }
   var recordingSaveEnabled: Bool { controller.recordingSaveEnabled }
+  var rememberHudPosition: Bool { controller.rememberHudPosition }
   var keepTextOnClipboard: Bool { controller.keepTextOnClipboard }
 
   func listen() { controller.listen() }

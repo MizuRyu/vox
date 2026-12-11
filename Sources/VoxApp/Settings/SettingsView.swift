@@ -43,6 +43,15 @@ public struct SettingsView: View {
         }
 
         GroupBox {
+          Toggle("次回も移動した位置に表示する", isOn: $model.rememberHudPosition)
+            .disabled(model.loadFailed)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+        } label: {
+          Text("録音画面").font(.headline)
+        }
+
+        GroupBox {
           VStack(alignment: .leading, spacing: 5) {
             Toggle("貼り付け後にEnterを押す", isOn: $model.autoEnterEnabled)
               .disabled(model.loadFailed)
