@@ -19,7 +19,7 @@
     # mcp 2.x（FastMCP → MCPServer に改名）と組み合わさり、import で落ちてビルドできない。
     # 撤去条件: 次が成功したら、この input と semgrepPkgs を消して pkgs.semgrep に戻す。
     #   nix build --no-link github:NixOS/nixpkgs/nixpkgs-unstable#legacyPackages.aarch64-darwin.semgrep
-    nixpkgs-semgrep.url = "github:NixOS/nixpkgs/05fb9b1c1b60746ccb10fda4df826d87de549529";
+    nixpkgs-semgrep.url = "github:NixOS/nixpkgs/b87562a3f61fbf8183b05d79be42f15d8df5308d";
   };
 
   outputs = { self, nixpkgs, nixpkgs-semgrep }:
