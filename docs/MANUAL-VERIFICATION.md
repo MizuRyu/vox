@@ -213,6 +213,24 @@
 | **期待結果** | 「スキルセット」と `mail`、引用・コード・URL内の語を維持する。「なんか、これは、なんか、違う」は「これは、違う」になる |
 | **自動化済み** | `DictionaryTests.katakanaBoundaries`、`asciiBoundaries`、`protectedSpans`、`dictionaryDeletionCommas` |
 
+### DICT-05 HUD の削除と IME 変換を履歴に記録する
+
+| 項目 | 内容 |
+|---|---|
+| **前提** | オフスクリーンの HUD と合成履歴を使用する |
+| **手順** | 確定音声の一部を削除する。別の回で同文字数または短い語に変換する |
+| **期待結果** | 打鍵文字数が 0 でも `edited` が true になる。`cleaned_text` は手編集前の音声本文を維持し、`corrections` は置換ペアと件数だけを出力する |
+| **自動化済み** | `deletionCountsAsEditing`、`compositionCountsAsEditing`、`SerializationTests`、`Tests/Tooling/dictionary-script-tests.sh` |
+
+### DICT-06 設定画面に戻ると外部で変更した辞書を読み込む
+
+| 項目 | 内容 |
+|---|---|
+| **前提** | 検査用の辞書を設定画面で表示し、セルの編集を終了する |
+| **手順** | エディタで辞書に 1 行追加して保存し、設定画面に戻る。次に既存行の左辺を空にして保存できない状態で同じ操作を行う |
+| **期待結果** | 初回は「更新」を押さずに行と件数が増える。未保存の編集がある場合は値を維持し、保存を再試行すると外部変更を上書きせずに通知する |
+| **自動化済み** | `dictionaryFocusRefresh` でモデルの再読込と競合処理を検査する。実際のフォーカス移動は手動検査の対象 |
+
 ## PASTE — 元アプリへの貼り付け
 
 ### PASTE-01 元のアプリへ貼り付けられる

@@ -48,6 +48,8 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 | `swift build --product Vox` | アプリ本体のビルド。起動しない |
 | `swift test --no-parallel`（VoxCoreTests / VoxAppTests） | 文字順序・編集・フィラー・パス整形・直列化・送出手順（VoxCore）と、設定の保存・HUD の描画・pasteboard・常駐（VoxApp） |
 | `swift test --no-parallel --filter 'DictionaryTests\|FillerTests\|QuestionMarkTests'` | 辞書の文字種境界、引用・コード・URLの保護、フィラー除去の有無と句読点の整理 |
+| `swift test --no-parallel --filter 'TranscriptEditorTests\|SerializationTests\|discardedTextRecordingStart\|SettingsViewTests'` | 削除・IME 変換の履歴判定、手編集前の確定本文、旧履歴の復号、再開時の初期化、辞書の再読込と保存競合 |
+| `Tests/Tooling/dictionary-script-tests.sh` | 合成履歴からの訂正ペア集計と全文の非表示、辞書の原子的置換・権限・失敗時の原本維持。`just tooling-test` と `just verify` に含む |
 | `swift test --no-parallel --filter 'symbolsAreLiteralInput\|ignoresLegacyPaletteKey\|controlPPassesThrough'` | 記号の直接入力・旧設定の読み込みと再保存・既定での ⌃P の通過 |
 | `swift test --no-parallel --filter 'HudPlacementTests\|rememberHudPosition'` | HUD の保存位置の復元・画面端でのリサイズ・位置記憶設定の読み書きと初期化 |
 | `swift test --no-parallel --filter 'StoreTests'` | 一部だけを走らせる例。`--filter` は型名・テスト名の正規表現 |
@@ -167,6 +169,8 @@ swift run Vox
 | M0 の音声・モデル・結果 | `benchmarks/m0/audio/`、`models/`、`results/`（Git 対象外） |
 
 診断ログへの発話本文は既定オフです。`--log-text` を明示した場合だけ確定本文が残ります。破棄した本文から再開した回の確定本文は、この指定時も診断ログから除外します。履歴保存は別機能として継続します。履歴・計測のファイルは regular file・所有者・リンク数を検証して 0600 で開きます。既存の共有親ディレクトリの権限は変更しません。診断ログ（`vox/logs/vox.log`）は、`vox` と `logs` の所有者が自分であれば、ほかのツールが 0755 で作っていても 0700 に締めて書きます。不要な履歴・ログは本体を停止してから該当ファイルを削除できます。
+
+履歴と録音 JSON 内の履歴は `schema_version` 1 を維持します。`cleaned_text` は自動後処理後の音声本文です。旧履歴では欠落を許容し、手編集前の本文を特定できない場合は null を記録します。[訂正候補の抽出条件](specs/05-text-postprocessing.md#hud-の手編集と辞書候補)を参照してください。
 
 クリップボードの受領通知は第三者の読み取りでも立つため、履歴の `inserted` は受領通知だけでは true にしません。履歴の表示は末尾 1 MiB を上限にし、先頭の不完全行は除きます。省略があればその旨を表示し、全件数を推測しません。未検証の挿入は「挿入未確認」と表示します。軸 A は従来どおり受領通知までの値で、相手アプリの挿入・送信成功とは区別します。
 

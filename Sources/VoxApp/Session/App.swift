@@ -240,6 +240,7 @@ final class VoxController {
       voxLog(
         "committed_not_append_only length=\(committed.count) "
           + "previous=\(recording.rawCommitted.count)")
+      hud.model.cleanedCommitted = nil
       // 作り直した回は除去数も数え直す（差分ぶんを足したままにしない）。
       if !recording.resumedFromDiscard {
         recording.metrics?.fillerRemovedCount = 0
@@ -374,16 +375,17 @@ final class VoxController {
   /// R17。`finish` の全経路で 1 行書く。挿入の成否は行の中身で表す。
   private func appendHistory(
     _ recording: RecordingSession,
-    rawText: String, insertedText: String?, inserted: Bool, error: String?, edited: Bool
+    rawText: String, insertedText: String?, inserted: Bool, error: String?
   ) {
     let record = HistoryRecord(
       at: HistoryStore.timestamp(Date()),
       rawText: rawText,
+      cleanedText: hud.model.cleanedText,
       insertedText: insertedText,
       targetApp: recording.target?.bundleIdentifier,
       inserted: inserted,
       error: error,
-      edited: edited)
+      edited: hud.model.edited)
     history.append(record)
     // ADR-026。履歴を書く回だけ録音を残す。計測の行は直前の flushMetrics で決まっている。
     let metrics = recording.flushedMetrics
@@ -497,8 +499,7 @@ extension VoxController {
 
         // HUD は key window なので、まず key を返してから挿入経路に入る（R14 → R16）。
         await closeInputForInsertion()
-        let typed = hud.model.typedCharacters
-        recording.metrics?.typedCharacters = typed
+        recording.metrics?.typedCharacters = hud.model.typedCharacters
 
         // 挿入するのは HUD に見えているもの。フィラー除去も編集も反映済み（WYSIWYG）。
         // T21。並びは head + tentative + tail（打った分は淡色の後ろ）。
@@ -514,13 +515,12 @@ extension VoxController {
           flushMetrics(recording)
           appendHistory(
             recording,
-            rawText: rawText, insertedText: nil, inserted: false, error: "empty_text",
-            edited: typed > 0)
+            rawText: rawText, insertedText: nil, inserted: false, error: "empty_text")
           close()
           return
         }
 
-        await insertFinalText(text, recording: recording, rawText: rawText, typed: typed)
+        await insertFinalText(text, recording: recording, rawText: rawText)
       } catch {
         await lane.abort()
         guard proceed(recording) else { close(); return }
@@ -540,7 +540,7 @@ extension VoxController {
           appendHistory(
             recording,
             rawText: raw, insertedText: nil, inserted: false,
-            error: "finalize_failed", edited: hud.model.typedCharacters > 0)
+            error: "finalize_failed")
           // ADR-024。確定の段階では文言を出さずに閉じる。理由は診断ログと履歴にある。
           close()
           onResidentPhaseChange?(.error, nil)
@@ -563,14 +563,13 @@ extension VoxController {
     _ recording: RecordingSession, text: String, rawText: String
   ) async {
     await closeInputForInsertion()
-    let typed = hud.model.typedCharacters
-    recording.metrics?.typedCharacters = typed
+    recording.metrics?.typedCharacters = hud.model.typedCharacters
     recording.metrics?.finalTextLength = text.count
-    await insertFinalText(text, recording: recording, rawText: rawText, typed: typed)
+    await insertFinalText(text, recording: recording, rawText: rawText)
   }
 
   private func insertFinalText(
-    _ text: String, recording: RecordingSession, rawText: String, typed: Int
+    _ text: String, recording: RecordingSession, rawText: String
   ) async {
     // R16: 挿入先が前面でなければ戻す。戻せなければ挿入しない。
     let activation = await activateTargetIfNeeded(recording.target)
@@ -581,8 +580,7 @@ extension VoxController {
       flushMetrics(recording)
       appendHistory(
         recording,
-        rawText: rawText, insertedText: nil, inserted: false, error: activationError,
-        edited: typed > 0)
+        rawText: rawText, insertedText: nil, inserted: false, error: activationError)
       close()
       return
     }
@@ -593,7 +591,7 @@ extension VoxController {
       appendHistory(
         recording,
         rawText: rawText, insertedText: nil, inserted: false,
-        error: "input_target_unknown", edited: typed > 0)
+        error: "input_target_unknown")
       close()
       return
     }
@@ -617,8 +615,7 @@ extension VoxController {
     appendHistory(
       recording,
       rawText: rawText, insertedText: text,
-      inserted: outcome.pasteVerified, error: outcome.error,
-      edited: typed > 0)
+      inserted: outcome.pasteVerified, error: outcome.error)
 
     // ADR-024。貼り付けや Enter が途中で止まっても HUD を残さない。本文は必要ならクリップボードに残っている。
     close()
@@ -692,8 +689,7 @@ extension VoxController {
         flushMetrics(recording)
         appendHistory(
           recording,
-          rawText: raw, insertedText: nil, inserted: false, error: "empty_text",
-          edited: hud.model.typedCharacters > 0)
+          rawText: raw, insertedText: nil, inserted: false, error: "empty_text")
         hud.model.notice = "入力デバイスが変わったため、録音を終了しました"
         closeAfter(milliseconds: 2500)
         return

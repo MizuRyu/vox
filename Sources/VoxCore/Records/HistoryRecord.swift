@@ -11,21 +11,24 @@ public struct HistoryRecord: Codable, Sendable {
   public var at: String
   /// フィラー除去前の確定テキスト。除去が誤っても元に戻せるように残す（ADR-012）。
   public var rawText: String?
+  /// 自動後処理後、手編集前の確定音声。手編集と分離できない回と旧形式では nil。
+  public var cleanedText: String?
   /// クリップボードへ載せて `Cmd+V` を送ったテキスト。送らなかったら nil。
   public var insertedText: String?
   public var targetApp: String?
   /// 受領証まで確認できたときだけ true。
   public var inserted: Bool
   public var error: String?
-  /// ユーザーが打った文字を含むか。
+  /// 削除や置換を含め、HUD の本文を手編集したか。
   public var edited: Bool
 
   public init(
-    at: String, rawText: String?, insertedText: String?, targetApp: String?, inserted: Bool,
+    at: String, rawText: String?, cleanedText: String? = nil, insertedText: String?, targetApp: String?, inserted: Bool,
     error: String?, edited: Bool
   ) {
     self.at = at
     self.rawText = rawText
+    self.cleanedText = cleanedText
     self.insertedText = insertedText
     self.targetApp = targetApp
     self.inserted = inserted
@@ -37,6 +40,7 @@ public struct HistoryRecord: Codable, Sendable {
     case schemaVersion = "schema_version"
     case at
     case rawText = "raw_text"
+    case cleanedText = "cleaned_text"
     case insertedText = "inserted_text"
     case targetApp = "target_app"
     case inserted
@@ -48,6 +52,7 @@ public struct HistoryRecord: Codable, Sendable {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     at = try container.decode(String.self, forKey: .at)
     rawText = try container.decodeIfPresent(String.self, forKey: .rawText)
+    cleanedText = try container.decodeIfPresent(String.self, forKey: .cleanedText)
     insertedText = try container.decodeIfPresent(String.self, forKey: .insertedText)
     targetApp = try container.decodeIfPresent(String.self, forKey: .targetApp)
     inserted = try container.decodeIfPresent(Bool.self, forKey: .inserted) ?? false
@@ -60,6 +65,7 @@ public struct HistoryRecord: Codable, Sendable {
     try container.encode(Self.schemaVersion, forKey: .schemaVersion)
     try container.encode(at, forKey: .at)
     try container.encodeAlways(rawText, forKey: .rawText)
+    try container.encodeAlways(cleanedText, forKey: .cleanedText)
     try container.encodeAlways(insertedText, forKey: .insertedText)
     try container.encodeAlways(targetApp, forKey: .targetApp)
     try container.encode(inserted, forKey: .inserted)

@@ -53,6 +53,12 @@ public final class SettingsModel: ObservableObject {
     microphoneSnapshot = microphoneProvider()
   }
 
+  /// 外部変更で行 ID が変わると未保存の値を失うので、その場合は保存時の競合検査に任せる。
+  func refreshDictionaryOnFocus() {
+    guard dictionaryRows?.hasUnsavedEdits != true else { return }
+    refreshDictionary()
+  }
+
   /// 件数と直すべき行番号を出す。壊れた行は表に出ないので、エディタで直してもらう（ADR-019）。
   public func refreshDictionary() {
     do {

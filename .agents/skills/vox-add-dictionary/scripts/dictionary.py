@@ -3,12 +3,14 @@
 
 import argparse
 import collections
+import difflib
 import json
 import os
 import re
 import stat
 import subprocess
 import sys
+import tempfile
 import unicodedata
 
 DEFAULT_DIR = os.path.expanduser("~/Library/Application Support/vox")
@@ -44,11 +46,11 @@ def fail(message):
 
 # --- 辞書ファイル -----------------------------------------------------------
 
-def open_private(path, flags):
+def open_private(path):
     """リンクを辿らず、本人の通常ファイル（リンク数 1）だけを開く。アプリの読み込みと同じ条件。"""
     try:
         # why: O_NONBLOCK は FIFO を開いたまま待たないため（本体の PrivateFileIO と同じ）。
-        descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
     except OSError as error:
@@ -61,7 +63,7 @@ def open_private(path, flags):
 
 
 def read_dictionary(path):
-    descriptor = open_private(path, os.O_RDONLY)
+    descriptor = open_private(path)
     if descriptor is None:
         return None
     with os.fdopen(descriptor, "rb") as handle:
@@ -90,7 +92,7 @@ def parse_dictionary(text):
 
 
 def same_key(left):
-    """Swift の String は正準等価で比べる（「ガ」と「カ + 濁点」は同じ左辺）。重複の判定だけに使う。"""
+    """Swift の String と同じく正準等価で比較する（「ガ」と「カ + 濁点」は同じ表記）。"""
     return unicodedata.normalize("NFC", left)
 
 
@@ -171,25 +173,29 @@ def resembles(kana, word):
     return reading.startswith(word) or word.startswith(reading) or edit_distance(reading, word) <= 2
 
 
-def count_katakana(history_path):
-    counts = collections.Counter()
-    try:
-        handle = open(history_path, encoding="utf-8", errors="replace")
-    except FileNotFoundError:
+def history_records(history_path):
+    descriptor = open_private(history_path)
+    if descriptor is None:
         fail("history.jsonl がありません。録音して確定すると溜まります")
-    except OSError as error:
-        fail("history.jsonl を読めません（{}）".format(error.strerror))
-    with handle:
+    with os.fdopen(descriptor, "rb") as handle:
         for line in handle:
             try:
-                text = json.loads(line).get("raw_text")
-            except (ValueError, AttributeError):
+                record = json.loads(line)
+            except ValueError:
                 continue
-            if isinstance(text, str):
-                for word in KATAKANA.findall(text):
-                    word = word.lstrip("ー")
-                    if len(word) >= 2:
-                        counts[word] += 1
+            if isinstance(record, dict):
+                yield record
+
+
+def count_katakana(history_path):
+    counts = collections.Counter()
+    for record in history_records(history_path):
+        text = record.get("raw_text")
+        if isinstance(text, str):
+            for word in KATAKANA.findall(text):
+                word = word.lstrip("ー")
+                if len(word) >= 2:
+                    counts[word] += 1
     return counts
 
 
@@ -481,6 +487,40 @@ def cmd_sessions(arguments):
             "済" if same_key(surface) in registered else ""))
 
 
+# --- corrections -----------------------------------------------------------
+
+# 「松尾 → 末尾」を「松 → 末」に分割しない。助詞は前後の語から分離する。
+TOKEN = re.compile(r"[ァ-ヶー]+|[一-龥々]+|[A-Za-z0-9]+|.", re.DOTALL)
+
+
+def corrections(before, after):
+    source, target = (TOKEN.findall(same_key(text)) for text in (before, after))
+    changes = difflib.SequenceMatcher(None, source, target).get_opcodes()
+    # 全文置換や、句読点しか一致しない回では短い本文も表示しない。
+    if not any(tag == "equal" and any(word.isalnum() for word in source[i:j])
+               for tag, i, j, _, _ in changes):
+        return
+    for tag, i, j, start, end in changes:
+        if tag != "replace":
+            continue
+        left, right = "".join(source[i:j]), "".join(target[start:end])
+        if max(len(left), len(right)) <= MAXIMUM_SURFACE and left.isalnum() and right.isalnum():
+            yield left, right
+
+
+def cmd_corrections(arguments):
+    counts = collections.Counter()
+    for record in history_records(os.path.join(arguments.dir, "history.jsonl")):
+        if record.get("edited") is not True:
+            continue
+        before, after = record.get("cleaned_text"), record.get("inserted_text")
+        if isinstance(before, str) and isinstance(after, str) and before and after and before != after:
+            counts.update(corrections(before, after))
+    for (left, right), count in counts.most_common():
+        if count >= arguments.min_count:
+            print(left, right, count, sep="\t")
+
+
 # --- add / list ------------------------------------------------------------
 
 def parse_row(row):
@@ -522,22 +562,27 @@ def cmd_add(arguments):
             fail("「{}」はすでに {} 行目にあります".format(left, seen[key]))
 
     separator = "\n" if base and not base.endswith(("\n", "\r")) else ""
-    payload = separator + "".join("{}\t{}\n".format(left, right) for left, right in rows)
-    if existing is None:
-        payload = TEMPLATE + payload
-    current = len(existing.encode("utf-8")) if existing is not None else 0
-    if current + len(payload.encode("utf-8")) > MAXIMUM_BYTES:
+    payload = base + separator + "".join("{}\t{}\n".format(left, right) for left, right in rows)
+    data = payload.encode("utf-8")
+    if len(data) > MAXIMUM_BYTES:
         fail("追加すると 64KiB を超えます")
 
-    ensure_directory(arguments.dir)
-    descriptor = open_private(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    temporary = None
     try:
-        os.fchmod(descriptor, 0o600)
-        data = payload.encode("utf-8")
-        while data:
-            data = data[os.write(descriptor, data):]
+        ensure_directory(arguments.dir)
+        with tempfile.NamedTemporaryFile(dir=arguments.dir, prefix=".dictionary.tsv.", delete=False) as handle:
+            temporary = handle.name
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(data)
+        if read_dictionary(path) != existing:
+            fail("辞書がほかで変更されました。内容を確認して再実行してください")
+        os.replace(temporary, path)
+        temporary = None
+    except OSError as error:
+        fail("辞書を保存できません（{}）".format(error.strerror))
     finally:
-        os.close(descriptor)
+        if temporary is not None:
+            os.unlink(temporary)
     for left, right in rows:
         print("追加しました: {} → {}".format(left, right or "（削除）"))
     print("次の録音から効きます。")
@@ -567,6 +612,10 @@ def main():
                          help="普段キーボードで打つ文章（英字の語を数えて対応づける）")
     suggest.add_argument("--min-count", type=int, default=2)
     suggest.set_defaults(handler=cmd_suggest)
+
+    pairs = commands.add_parser("corrections", parents=[common], help="HUD で手編集した短い置換を数える")
+    pairs.add_argument("--min-count", type=int, default=1)
+    pairs.set_defaults(handler=cmd_corrections)
 
     sessions = commands.add_parser(
         "sessions", parents=[common], help="エージェントへの入力履歴から誤変換の対を推定する")

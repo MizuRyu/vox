@@ -210,6 +210,23 @@ struct SettingsViewTests {
     #expect(!model.dictionaryMessage.contains("保存していない行があります。"), "\(model.dictionaryMessage)")
   }
 
+  @Test("フォーカス復帰で外部変更を反映し、未保存の編集があれば保存時に競合を検出する")
+  func dictionaryFocusRefresh() throws {
+    let (root, store, model) = try dictionaryFixture(sample)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Data("松尾\t別\n".utf8).write(to: store.url)
+    model.refreshDictionaryOnFocus()
+    #expect(model.dictionaryEntries == [DictionaryEntry(from: "松尾", to: "別")])
+    let id = rowID(model, 0)
+    model.updateDictionaryEntry(id: id, from: "", to: "入力中")
+    try Data(sample.utf8).write(to: store.url)
+    model.refreshDictionaryOnFocus()
+    #expect(model.dictionaryEntries.first == DictionaryEntry(from: "", to: "入力中"))
+    model.updateDictionaryEntry(id: id, from: "松尾", to: "入力中")
+    #expect(try store.contents() == sample)
+    #expect(model.dictionaryMessage.contains("ほかで変更"))
+  }
+
   /// エディタで書き換えた内容を、表の古い内容で上書きしない。
   @Test("外で書き換えた辞書には書かず、読み直して知らせる")
   func anExternallyChangedDictionaryIsNotOverwritten() throws {

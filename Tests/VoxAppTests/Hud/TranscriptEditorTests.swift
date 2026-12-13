@@ -160,6 +160,53 @@ struct TranscriptEditorTests {
     #expect(model.hadInput)
   }
 
+  @Test("削除だけでも履歴は編集ありになる")
+  func deletionCountsAsEditing() throws {
+    let (model, coordinator, textView, _) = try editor()
+    model.commitFinal("音声です")
+    textView.insertText("", replacementRange: NSRange(location: 2, length: 2))
+    coordinator.sync(textView)
+    #expect(model.transcript.text == "音声")
+    #expect(model.typedCharacters == 0)
+    #expect(model.edited)
+    #expect(model.cleanedText == "音声です")
+  }
+
+  @Test("同じ文字数か短いIME変換でも履歴は編集ありになる", arguments: ["末尾", "末"])
+  func compositionCountsAsEditing(replacement: String) throws {
+    let (model, coordinator, textView, _) = try editor()
+    model.commitFinal("語の松尾")
+    textView.setSelectedRange(NSRange(location: 2, length: 2))
+    coordinator.textViewDidChangeSelection(Notification(name: NSTextView.didChangeSelectionNotification, object: textView))
+    textView.setMarkedText("まつび", selectedRange: NSRange(location: 3, length: 0),
+      replacementRange: textView.selectedRange())
+    coordinator.sync(textView)
+    textView.insertText(replacement, replacementRange: textView.markedRange())
+    coordinator.sync(textView)
+    #expect(model.transcript.text == "語の" + replacement)
+    #expect(model.typedCharacters == 0)
+    #expect(model.edited)
+    model.commitFinal("です。")
+    #expect(model.cleanedText == "語の松尾です。")
+    #expect(model.transcript.text == "語の" + replacement + "です。")
+  }
+
+  @Test("変換の取り消しは編集に含めず、保留した音声は一度だけ記録する")
+  func cancelledCompositionWithDeferredSpeech() throws {
+    let (model, coordinator, textView, _) = try editor()
+    model.commitFinal("先頭")
+    textView.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: textView.selectedRange())
+    coordinator.sync(textView)
+    model.commitFinal("続き")
+    textView.insertText("", replacementRange: textView.markedRange())
+    coordinator.sync(textView)
+    #expect(model.hadInput && !model.edited)
+    #expect(model.cleanedText == "先頭続き")
+    model.applyTentative("候補")
+    #expect(model.cleanedText == nil)
+  }
+
   @Test("ファイルのペーストはパスを差し込み、文字があるときは通常のペーストに任せる")
   func filePasteInsertsThePath() throws {
     let (model, coordinator, textView, storage) = try editor()
@@ -221,6 +268,7 @@ struct TranscriptEditorTests {
     model.commitFinal("音声。")
     coordinator.sync(textView)
     #expect(textView.string == "前半手音声。後半")
+    #expect(model.edited && model.cleanedText == nil)
     #expect(textView.selectedRange().location == 6)
     #expect(model.transcript.text == textView.string)
     expectNoVisibleWindows()

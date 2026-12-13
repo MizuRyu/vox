@@ -37,8 +37,12 @@ public final class HudModel: ObservableObject {
   /// `reset` のたびに増える。テキストビューの中身を作り直す合図（前の回の本文を残さない）。
   @Published public var resetToken = 0
 
-  /// ユーザーが打った文字数（計測 JSONL の `typed_chars`）。0 なら打っていない。
+  /// 計測用の打鍵文字数。削除や同文字数の IME 変換では増えない。
   public var typedCharacters = 0
+  private(set) var edited = false
+  /// 未確定音声を含む本文は、確定分だけと比較すると誤った訂正候補になる。
+  var cleanedText: String? { tentative.isEmpty ? cleanedCommitted : nil }
+  var cleanedCommitted: String? = ""
 
   public var isRecording = false {
     didSet { if isRecording { preparation = nil } }
@@ -79,6 +83,12 @@ public final class HudModel: ObservableObject {
     guard !deferWhileComposing(.final(suffix)) else { return }
     var buffer = transcript
     buffer.commitFinal(suffix, at: buffer.caret)
+    if buffer.tail.isEmpty {
+      cleanedCommitted?.append(suffix)
+    } else if cleanedCommitted != nil {
+      // 手編集後の途中挿入は、編集前の本文での挿入位置を特定できない。
+      cleanedCommitted = edited ? nil : buffer.head + buffer.tail
+    }
     adopt(buffer)
     onTranscriptChange?()
   }
@@ -105,6 +115,11 @@ public final class HudModel: ObservableObject {
 
   /// IMEの本文を反映してから、変換中に保留した音声を順に適用する。
   func acceptEdit(_ buffer: TranscriptBuffer) {
+    // hadInput は変換開始でも立つ。変換を取り消しただけなら履歴には編集を記録しない。
+    if !edited && !transcript.text.utf16.elementsEqual(buffer.text.utf16) {
+      edited = true
+      hadInput = true
+    }
     adopt(buffer)
     let updates = deferredUpdates
     deferredUpdates = []
@@ -126,9 +141,11 @@ public final class HudModel: ObservableObject {
     return true
   }
 
-  /// 3 区画をまとめて空にする（HUD を出し直すとき。前の回の本文を持ち越さない）。
-  public func clearText() {
-    head = ""
+  /// 破棄からの再開では、復元した本文の音声と手編集を分離できない。
+  public func clearText(initialText: String = "") {
+    head = initialText
+    edited = false
+    cleanedCommitted = initialText.isEmpty ? "" : nil
     tentative = ""
     tail = ""
     caret = nil

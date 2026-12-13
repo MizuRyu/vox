@@ -89,9 +89,11 @@ func discardedTextRecordingStart() throws {
   #expect(hud.model.typedCharacters == 0)
   hud.model.commitFinal("続")
   #expect(hud.model.transcript.text == "甲🟢乙\n続")
+  #expect(hud.model.cleanedText == nil && !hud.model.edited)
   let fresh = try #require(RecordingMenuAction.primary.startParameters(target: target, discarded: discarded))
   hud.prepareForRecording(initialText: fresh.initialText)
   #expect(hud.model.transcript == TranscriptBuffer())
+  #expect(hud.model.cleanedText == "" && !hud.model.edited)
   #expect(discarded.text == start.initialText)
   #expect(!hud.isVisible)
 }

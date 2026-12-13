@@ -67,21 +67,31 @@ struct SerializationTests {
         && object["error"] as? String == "empty_text"
         && object["inserted"] as? Bool == false
         && object["inserted_text"] is NSNull
+        && object["cleaned_text"] is NSNull
         && object["target_app"] is NSNull
         && object["raw_text"] as? String == "",
       "empty_text の行の中身が違う")
   }
 
+  @Test("cleaned_text のない旧履歴を読み込める")
+  func legacyHistoryRecord() throws {
+    let data = Data(#"{"schema_version":1,"at":"2026-09-02","raw_text":"元","inserted_text":"後","edited":true}"#.utf8)
+    let record = try JSONDecoder().decode(HistoryRecord.self, from: data)
+    #expect(record.cleanedText == nil)
+    #expect(record.rawText == "元" && record.insertedText == "後" && record.edited)
+  }
+
   @Test("History record round trips through JSON")
   func historyRecordRoundTripsThroughJSON() throws {
     let record = HistoryRecord(
-      at: "2026-09-02T12:00:00+09:00", rawText: "えっと、テストです", insertedText: "テストです",
+      at: "2026-09-02T12:00:00+09:00", rawText: "えっと、テストです", cleanedText: "テストです。", insertedText: "検査です。",
       targetApp: "com.apple.TextEdit", inserted: true, error: nil, edited: true)
     let data = try JSONEncoder().encode(record)
     let decoded = try JSONDecoder().decode(HistoryRecord.self, from: data)
     #expect(
       decoded.rawText == "えっと、テストです"
-        && decoded.insertedText == "テストです"
+        && decoded.cleanedText == "テストです。"
+        && decoded.insertedText == "検査です。"
         && decoded.targetApp == "com.apple.TextEdit"
         && decoded.inserted
         && decoded.edited

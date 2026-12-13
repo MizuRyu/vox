@@ -91,10 +91,47 @@ kept="$temporary_root/kept"
 mkdir -p "$kept"
 printf '# 手で書いたメモ\nフー\tfoo\n壊れた行' >"$kept/dictionary.tsv"
 chmod 644 "$kept/dictionary.tsv"
+exec 3<"$kept/dictionary.tsv"
 python3 "$script" add --dir "$kept" $'ピンゴラ\tpingola' >/dev/null
+[[ "$(cat <&3)" == $'# 手で書いたメモ\nフー\tfoo\n壊れた行' ]] || fail 'add modified the original inode'
+exec 3<&-
 [[ "$(<"$kept/dictionary.tsv")" == $'# 手で書いたメモ\nフー\tfoo\n壊れた行\nピンゴラ\tpingola' ]] \
   || fail 'add appends without rewriting other lines'
 [[ "$(mode_of "$kept/dictionary.tsv")" == 600 ]] || fail 'add sets 0600 on an existing file'
+pass
+
+# 置換直前に失敗しても元の内容を維持し、一時ファイルを残さない。
+python3 - "$script" "$kept" 2>"$temporary_root/replace-error" <<'PY'
+import os
+from pathlib import Path
+import runpy
+import sys
+
+script, directory = sys.argv[1:]
+path = Path(directory) / "dictionary.tsv"
+before = path.read_bytes()
+
+
+def reject_replace(source, destination):
+    temporary = Path(source)
+    assert temporary.parent == path.parent and Path(destination) == path
+    assert temporary.stat().st_mode & 0o777 == 0o600
+    assert temporary.read_bytes() == before + b"new\tentry\n"
+    raise OSError(5, "synthetic failure")
+
+
+os.replace = reject_replace
+sys.argv = [script, "add", "--dir", directory, "new\tentry"]
+try:
+    runpy.run_path(script, run_name="__main__")
+except SystemExit as error:
+    assert error.code == 1
+else:
+    raise AssertionError("add ignored a failed replacement")
+assert path.read_bytes() == before
+assert list(path.parent.iterdir()) == [path]
+PY
+contains "$(<"$temporary_root/replace-error")" 'synthetic failure' 'add reports the replacement failure'
 pass
 
 # add: 64KiB を超えるなら書かない。リンクは辿らない。
@@ -110,6 +147,13 @@ ln -s "$kept/dictionary.tsv" "$linked/dictionary.tsv"
 if python3 "$script" add --dir "$linked" $'ソロ\tsolo' 2>/dev/null; then
   fail 'add must not follow a symbolic link'
 fi
+hard="$temporary_root/hard"
+mkdir -p "$hard"
+ln "$fresh/dictionary.tsv" "$hard/dictionary.tsv"
+if python3 "$script" add --dir "$hard" $'ソロ別\tsolo' 2>/dev/null; then
+  fail 'add must reject hard links'
+fi
+rm "$hard/dictionary.tsv"
 fifo="$temporary_root/fifo"
 mkdir -p "$fifo"
 mkfifo "$fifo/dictionary.tsv"
@@ -126,6 +170,30 @@ contains "$out" '3 行目' 'list reports broken lines'
 lacks "$out" 'メモ' 'list hides comments'
 out="$(python3 "$script" list --dir "$fresh")"
 contains "$out" 'ソロ → （削除）' 'list shows empty right side as deletion'
+pass
+
+# corrections: 編集前後の短い置換だけを数え、本文・旧形式・挿入・削除・全文置換は出さない。
+cat >>"$data/history.jsonl" <<'JSONL'
+{"edited":true,"raw_text":"非公開の原文","cleaned_text":"ゾルテックで松尾を確認","inserted_text":"zoltechで末尾を確認"}
+{"edited":true,"cleaned_text":"ひみつの松尾を確認","inserted_text":"ひみつの末尾を確認"}
+{"edited":false,"cleaned_text":"語の松尾","inserted_text":"語の末尾"}
+{"edited":1,"cleaned_text":"語の松尾","inserted_text":"語の末尾"}
+{"edited":true,"raw_text":"語の松尾","inserted_text":"語の末尾"}
+{"edited":true,"cleaned_text":null,"inserted_text":"語の末尾"}
+{"edited":true,"cleaned_text":"語の松尾","inserted_text":null}
+{"edited":true,"cleaned_text":"語の松尾","inserted_text":"語の"}
+{"edited":true,"cleaned_text":"語の","inserted_text":"語の末尾"}
+{"edited":true,"cleaned_text":"全文","inserted_text":"秘密"}
+{"edited":true,"cleaned_text":"全文。","inserted_text":"秘密。"}
+{"edited":true,"cleaned_text":"文の長い置換","inserted_text":"文のabcdefghijklmnop"}
+{"edited":true,"cleaned_text":"文の句点。","inserted_text":"文の句点！"}
+{"edited":true,"cleaned_text":"文のガ","inserted_text":"文のカ\u3099"}
+[]
+JSONL
+out="$(python3 "$script" corrections --dir "$data")"
+[[ "$out" == $'松尾\t末尾\t2\nゾルテック\tzoltech\t1' ]] || fail 'corrections must print only pairs and counts'
+out="$(python3 "$script" corrections --dir "$data" --min-count 2)"
+[[ "$out" == $'松尾\t末尾\t2' ]] || fail 'corrections honours --min-count'
 pass
 
 # sessions: エージェントへの入力履歴から誤変換の対を出す。音声らしい発話の語の読みが、打鍵でよく打つ語に似ているもの。

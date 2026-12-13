@@ -303,8 +303,7 @@ final class HudPanel {
 
   func prepareForRecording(initialText: String) {
     model.preparation = .startingCapture
-    model.clearText()
-    model.head = initialText
+    model.clearText(initialText: initialText)
     model.notice = nil
     model.resetAttachments()
     model.level = 0
