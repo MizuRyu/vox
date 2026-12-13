@@ -6,7 +6,6 @@ import VoxCore
 private final class HaasRecognitionRun {
   var audio = HaasAudioWindow()
   var acceptingAudio = true
-  var commitThrough = 0
   var previewSchedule = HaasPreviewSchedule(startMilliseconds: voxNowMilliseconds())
   var inference: Task<Void, Never>?
   var failure: (any Error)?
@@ -23,10 +22,6 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
   private var standbyTask: Task<Void, Never>?
   private var standbyStage: SpeechPreparationStage?
   private var standbyProgress: (@MainActor (SpeechPreparationStage) -> Void)?
-  var isSegmentFinalizePending: Bool {
-    guard let run else { return false }
-    return run.commitThrough > run.audio.startFrame
-  }
 
   let engine: SpeechEngine
 
@@ -99,21 +94,9 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     schedule(run)
   }
 
-  func finalizeSegment() async {
-    guard let run, run.acceptingAudio, run.failure == nil else { return }
-    run.commitThrough = run.audio.endFrame
-    schedule(run, force: true)
-    await VoxPoll.wait(
-      until: { !self.isSegmentFinalizePending || run.failure != nil },
-      deadline: voxNowMilliseconds() + SpeechLane.segmentFinalizeTimeoutMilliseconds,
-      step: .milliseconds(5), now: voxNowMilliseconds)
-    voxLog("segment_finalized reason=pause engine=\(engine.rawValue) pending=\(isSegmentFinalizePending)")
-  }
-
   func finish() async throws {
     guard let run else { throw SpeechLaneError.notRunning }
     run.acceptingAudio = false
-    run.commitThrough = run.audio.endFrame
     schedule(run, force: true)
     await run.inference?.value
     if let failure = run.failure { throw failure }
@@ -165,13 +148,12 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
   private func recognize(_ run: HaasRecognitionRun) async throws {
     while self.run === run, run.audio.frameCount > 0 {
       try Task.checkCancellation()
-      let requested = max(0, run.commitThrough - run.audio.startFrame)
+      let finishing = !run.acceptingAudio
       let capped = run.audio.frameCount >= HaasAudioWindow.maximumFrames
-      var isFinal = requested > 0 || capped
+      var isFinal = finishing || capped
       // 表示した音声を区切りの後へ戻すと、途中で打った文字との順序が逆になる。
       let minimum = run.previewEndFrame - run.audio.startFrame
-      let count = capped ? min(requested > 0 ? requested : Int.max, run.audio.quietCutFrames(minimumFrames: minimum))
-        : (requested > 0 ? requested : run.audio.frameCount)
+      let count = run.audio.quietCutFrames(minimumFrames: minimum)
       let start = run.audio.startFrame
       let end = start + count
       let text: String
@@ -200,7 +182,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
           onUpdate?(RecognitionUpdate(text: text, isFinal: true, timings: [
             TimedText(
               text: text, startSeconds: Double(start) / 16000, endSeconds: Double(end) / 16000)
-          ], completesSentence: paused || (requested > 0 && end >= run.commitThrough)))
+          ], completesSentence: paused || (finishing && run.audio.frameCount == 0)))
         }
       } else {
         let changed = text != run.previewText
@@ -208,7 +190,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
         run.previewText = text
         if changed { onUpdate?(RecognitionUpdate(text: text, isFinal: false)) }
         // 締めの要求が推論中に入ったら、その要求を処理してから戻る。
-        if run.commitThrough <= run.audio.startFrame { return }
+        if run.acceptingAudio { return }
       }
     }
   }

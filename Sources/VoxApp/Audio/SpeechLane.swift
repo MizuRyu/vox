@@ -48,7 +48,6 @@ private final class RecognitionRun {
   var configurationObserver: (any NSObjectProtocol)?
   var bufferBuilder: AsyncStream<BufferBox>.Continuation?
   var feedTask: Task<Void, Never>?
-  var fedFrameCount: Int64 = 0
   var failure: (any Error)?
 
   init(recognizer: any SpeechRecognizer) { self.recognizer = recognizer }
@@ -93,10 +92,11 @@ final class SpeechLane {
   }
 
   var automaticPauseCommitCount: Int { haasRecognizer?.pauseCommitCount ?? 0 }
+  private var appleRecognizer: AppleSpeechRecognizer? { run?.recognizer as? AppleSpeechRecognizer }
   /// ADR-020。無音で区切る前に、締める淡色があるかを見る。
   var hasTentativeText: Bool { run?.tentative.isEmpty == false }
   /// 締めが走っている間は重ねて頼まない（同じ analyzer に finalize を 2 つ入れない。ADR-007）。
-  var isSegmentFinalizePending: Bool { run?.recognizer.isSegmentFinalizePending == true }
+  var isSegmentFinalizePending: Bool { appleRecognizer?.isSegmentFinalizePending == true }
 
   @discardableResult
   func setStandbyEngine(_ speechEngine: SpeechEngine) -> Task<Void, Never>? {
@@ -317,6 +317,7 @@ final class SpeechLane {
     let debugAudio = ProcessInfo.processInfo.environment["VOX_HUD_DEBUG"] == "1"
     var debugPeak: Float = 0
     var debugFrames: Int64 = 0
+    var debugTotalFrames: Int64 = 0
     var debugLastLogMilliseconds = voxNowMilliseconds()
     var diagnosticLastMilliseconds = -Double.infinity
     var diagnosticCount = 0
@@ -338,8 +339,6 @@ final class SpeechLane {
           if run.failure == nil {
             do { try run.recognizer.append(converted) } catch { run.failure = error }
           }
-          // finalize(through:) に渡す「給餌済み位置」。yield した分だけ進める。
-          run.fedFrameCount += Int64(converted.frameLength)
           if debugAudio {
             // 診断 (T12)。analyzer に渡した音声の 1 秒ごとのピーク。0.01 未満が続くなら無音に近い。
             // analyzer の形式は Int16 のことがある (M0 の実測で common_format=3)。float だけ見ると
@@ -357,9 +356,10 @@ final class SpeechLane {
             debugFrames += Int64(converted.frameLength)
             let now = voxNowMilliseconds()
             if now - debugLastLogMilliseconds >= 1_000 {
+              debugTotalFrames += debugFrames
               voxLog(
                 "audio_fed peak=\(String(format: "%.4f", debugPeak)) frames=\(debugFrames) "
-                  + "fed_total=\(run.fedFrameCount)")
+                  + "fed_total=\(debugTotalFrames)")
               debugPeak = 0
               debugFrames = 0
               debugLastLogMilliseconds = now
@@ -373,8 +373,8 @@ final class SpeechLane {
   }
 
   func finalizeSegment() async {
-    guard let run, run.isRunning else { return }
-    await run.recognizer.finalizeSegment()
+    guard run?.isRunning == true else { return }
+    await appleRecognizer?.finalizeSegment()
   }
 
   /// 戻り値は `finalized_ms` と確定テキスト。

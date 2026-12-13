@@ -5,13 +5,6 @@ import Foundation
 import Testing
 import VoxCore
 
-/// 使い捨ての作業ディレクトリ。呼び出し側が消す。
-func temporaryDirectory() throws -> URL {
-  let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-  return url
-}
-
 /// symlink・hardlink・FIFO を `root` に用意し、渡した操作がどれも拒否して、
 /// リンクの先にある被害者ファイルを 1 バイトも変えないことを見る。
 func expectRejectsUnsafeTargets(

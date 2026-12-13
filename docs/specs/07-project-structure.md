@@ -8,7 +8,7 @@
 ```
 Package.swift            外部依存なし
 Sources/
-  VoxCore/               Foundation だけに依存する判定と変換。UI・プロセス起動・AppKit を持たない
+  VoxCore/               判定と変換、ファイルの安全な入出力。UI・プロセス起動・AppKit を持たない
     Audio/               マイクの値型、入力選択、接続方式の分類
     Attachments/         貼った画像の振り分け、ファイル名、回収の判定
     Transcript/          本文モデル、キャレット、フィラー除去、貼り付けたパスの整形、確定位置、HUD の配置計算
@@ -16,7 +16,7 @@ Sources/
     Settings/            設定の形式と検証、ショートカット表記、権限チェックリストの状態
     Resident/            常駐の状態機械と表示文言、アプリ自身の bundle identifier、メニューバー項目の診断行
     Records/             履歴・計測・保存した録音のレコードの直列化と、録音の回収の判定
-    Process/             子プロセス実行、単調時計
+    Process/             単調時計、期限付きの待機、ファイルの安全な入出力
   VoxApp/                macOS 層。AppKit / SwiftUI / AVFoundation / Speech / CoreGraphics を使う唯一の場所
     Session/             録音セッションの接続点（App.swift）。開始・確定・破棄の流れ
     Audio/               SpeechLane の共通入力・変換・保存、Apple / Haas / Cohere の認識、ローカルモデルの取得と worker・VAD、入力専用 AUHAL、音声診断
@@ -52,7 +52,7 @@ images/                  README の画面例（合成データ）と再生成の
 
 | 線 | 規則 |
 |---|---|
-| VoxCore ↔ VoxApp | VoxCore は `import Foundation` のみ。プロセス起動の実行（`ProcessRunner`）は Foundation の範囲なので VoxCore に置くが、どのコマンドを叩くかは VoxApp が決める |
+| VoxCore ↔ VoxApp | VoxCore は Foundation を使い、ファイルの安全な入出力に限り Darwin を使う。子プロセスの起動と終了は VoxApp が担当する |
 | VoxApp ↔ Vox | Vox（executable）は `main.swift` 1 ファイル。テストから import できるものはすべて VoxApp |
 | Session ↔ 各 coordinator | `Session/App.swift` は録音セッションの流れ（開始・確定・破棄・貼り付け）と、それが同時に触る状態だけを持つ。設定・常駐は coordinator。行数を理由に `private` を落として分けない（見直しは確定レーン導入時） |
 | 本体 ↔ benchmarks | 別 package。本体は benchmarks に依存せず、benchmarks も VoxCore に依存しない |
@@ -65,7 +65,7 @@ images/                  README の画面例（合成データ）と再生成の
 | 目標 | 現在のファイル |
 |---|---|
 | Session/App.swift | App.swift（接続点。段階 2 で Recording / Injection の coordinator に分ける） |
-| Audio/ | SpeechLane.swift, BufferConverter.swift, AudioLevelTracker.swift, HALInputCapture.swift, AudioCaptureDiagnostics.swift, AudioInputConfiguration.swift |
+| Audio/ | SpeechLane.swift, SpeechRecognizer.swift, AppleSpeechRecognizer.swift, HaasSpeechRecognizer.swift, HaasAssets.swift, HaasWorker.swift, HaasVAD.swift, RecordingWriter.swift, BufferConverter.swift, AudioLevelTracker.swift, HALInputCapture.swift, AudioCaptureDiagnostics.swift, AudioInputConfiguration.swift |
 | Input/ | HotkeyMonitor.swift, Injector.swift, AccessibleInput.swift |
 | Hud/ | HudPanel.swift, VoxHudSupport/HudTranscript.swift |
 | Settings/ | VoxSettingsSupport/*（SettingsView, SettingsController, SettingsModel, SettingsStore, SettingsStartup, MicrophoneDevices） |
@@ -84,7 +84,7 @@ images/                  README の画面例（合成データ）と再生成の
 | Settings/ | HotkeySettings, HotkeyBinding, SettingsPresentationState, SetupPermissions |
 | Resident/ | ResidentPolicy, StatusItemDiagnostics, ExternalCommand, ExecutableIntegrity |
 | Records/ | HistoryRecord, MetricsRecord, RecordingSidecar, RecordingRetention |
-| Process/ | ProcessRunner, MonotonicClock |
+| Process/ | MonotonicClock, Poll, PrivateFileSafety |
 
 ### Tests
 

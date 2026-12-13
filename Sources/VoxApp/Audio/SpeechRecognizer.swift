@@ -12,10 +12,8 @@ struct RecognitionUpdate {
 @MainActor
 protocol SpeechRecognizer: AnyObject {
   var onUpdate: ((RecognitionUpdate) -> Void)? { get set }
-  var isSegmentFinalizePending: Bool { get }
   func start(onPreparation: (@MainActor (SpeechPreparationStage) -> Void)?) async throws -> AVAudioFormat
   func append(_ buffer: AVAudioPCMBuffer) throws
-  func finalizeSegment() async
   func finish() async throws
   func abort() async
 }

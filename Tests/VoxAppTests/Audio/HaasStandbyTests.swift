@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import VoxCore
 @testable import VoxApp
 
 @MainActor
@@ -39,16 +38,30 @@ struct HaasStandbyTests {
   }
 
   private func workerUsage() -> String {
-    let result = ProcessRunner.run(executable: "/usr/bin/pgrep",
-      arguments: ["-P", String(ProcessInfo.processInfo.processIdentifier), "-x", "speech-0.14.0"],
-      timeout: .seconds(2), outputLimit: 256)
-    guard result.termination == .exited(0),
-      let pidText = String(data: result.standardOutput, encoding: .utf8),
+    let parent = String(ProcessInfo.processInfo.processIdentifier)
+    guard let pidText = output("/usr/bin/pgrep", ["-P", parent, "-x", "speech-0.14.0"]),
       let pid = Int32(pidText.trimmingCharacters(in: .whitespacesAndNewlines))
     else { return "released" }
-    let usage = ProcessRunner.run(executable: "/bin/ps", arguments: ["-p", String(pid), "-o", "rss=,pcpu=,time="],
-      timeout: .seconds(2), outputLimit: 256)
-    return (String(data: usage.standardOutput, encoding: .utf8) ?? "unknown")
-      .split(whereSeparator: \.isWhitespace).joined(separator: ",")
+    let usage = output("/bin/ps", ["-p", String(pid), "-o", "rss=,pcpu=,time="])
+    return (usage ?? "unknown").split(whereSeparator: \.isWhitespace).joined(separator: ",")
+  }
+
+  private func output(_ executable: String, _ arguments: [String]) -> String? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
+    do { try process.run() } catch { return nil }
+    guard exited.wait(timeout: .now() + .seconds(2)) == .success else {
+      process.terminate()
+      return nil
+    }
+    guard process.terminationStatus == 0 else { return nil }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    return data.count <= 256 ? String(data: data, encoding: .utf8) : nil
   }
 }

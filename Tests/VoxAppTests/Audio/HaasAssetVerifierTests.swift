@@ -34,8 +34,9 @@ struct HaasAssetVerifierTests {
     #expect(configuration.timeoutIntervalForResource > 1_223_161_888.0 * 8 / 10_000_000)
   }
 
-  @Test("旧キャッシュの対話モデルとVADを保持し、中断後もランタイムだけを取得する", arguments: [false, true])
-  func migrateCachedDialogueModel(interruptFirst: Bool) async throws {
+  @Test("旧キャッシュの対話モデルとVADを保持し、展開に成功したランタイムだけを配置する",
+    arguments: [(false, false), (true, false), (false, true)])
+  func migrateCachedDialogueModel(interruptFirst: Bool, missingLibrary: Bool) async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("vox-migration-\(UUID().uuidString)")
     let cache = root.appendingPathComponent("haas-v1-q4")
     try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -49,9 +50,12 @@ struct HaasAssetVerifierTests {
     let archive = root.appendingPathComponent("runtime.zip")
     try binary.write(to: binaryFile)
     try library.write(to: libraryFile)
-    let zip = ProcessRunner.run(executable: "/usr/bin/zip", arguments: ["-jq", archive.path, binaryFile.path, libraryFile.path],
-      timeout: .seconds(5), outputLimit: 4096)
-    try #require(zip.termination == .exited(0))
+    let zip = Process()
+    zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+    zip.arguments = ["-jq", archive.path, binaryFile.path] + (missingLibrary ? [] : [libraryFile.path])
+    try zip.run()
+    zip.waitUntilExit()
+    try #require(zip.terminationStatus == 0)
     func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     let digests = HaasAssets.RuntimeDigests(executable: digest(binary), library: digest(library),
       archive: digest(try Data(contentsOf: archive)), vad: digest(vad))
@@ -65,6 +69,11 @@ struct HaasAssetVerifierTests {
     let oldVAD = cache.appendingPathComponent("silero-vad-309K-v6.2-F32.gguf")
     try weights.write(to: oldWeights)
     try vad.write(to: oldVAD)
+    if missingLibrary {
+      await #expect(throws: HaasError.invalidAsset) { try await assets.prepare() }
+      #expect(!FileManager.default.fileExists(atPath: assets.executable.path))
+      return
+    }
     if interruptFirst {
       await #expect(throws: CancellationError.self) { try await assets.prepare() }
       #expect(await download.requests == [HaasAssets.runtimeURL])

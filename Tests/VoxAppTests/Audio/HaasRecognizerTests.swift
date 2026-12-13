@@ -9,6 +9,7 @@ private actor StubHaasWorker: HaasTranscribing {
   var stopped = false
   var modelLoads = 0
   private var prepared = false
+  private var windowStartFrame = 0
   let fails: Bool
   let delay: Duration
   let prepareDelay: Duration
@@ -40,9 +41,10 @@ private actor StubHaasWorker: HaasTranscribing {
   }
   func shutdown() -> Bool { stopped = true; prepared = false; return true }
   func resetSession() {}
-  func speechEndFrame() -> Int? { speechEnd }
+  func speechEndFrame() -> Int? { speechEnd.map { windowStartFrame + $0 } }
 
   func transcribe(_ pcm: Data, windowStartFrame: Int) async throws -> String {
+    self.windowStartFrame = windowStartFrame
     requests.append(pcm)
     if fails { throw HaasError.recognitionFailed }
     try await Task.sleep(for: delay)
@@ -142,11 +144,8 @@ struct HaasRecognizerTests {
     var updates: [RecognitionUpdate] = []
     recognizer.onUpdate = { updates.append($0) }
     let format = try await recognizer.start(onPreparation: nil)
-    try recognizer.append(audio(16000, format: format))
-    let commit = Task { await recognizer.finalizeSegment() }
-    try await Task.sleep(for: .milliseconds(10))
+    try await beginInference(recognizer, worker: worker, format: format)
     await recognizer.discard()
-    await commit.value
     #expect(updates.isEmpty)
     #expect(await worker.stopped == false)
     _ = try await recognizer.start(onPreparation: nil)
@@ -280,6 +279,17 @@ struct HaasRecognizerTests {
     return buffer
   }
 
+  private func beginInference(
+    _ recognizer: HaasSpeechRecognizer, worker: StubHaasWorker, format: AVAudioFormat
+  ) async throws {
+    try await Task.sleep(for: .milliseconds(210))
+    try recognizer.append(audio(16000, format: format))
+    for _ in 0..<100 where await worker.requests.isEmpty {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(await worker.requests.count == 1)
+  }
+
   @Test("終了は更新周期を待たず、全音声を一度ずつ確定する")
   func finishWithoutWaitingForTick() async throws {
     let worker = StubHaasWorker()
@@ -300,7 +310,7 @@ struct HaasRecognizerTests {
 
   @Test("各区間の最初の更新で途中結果を出し、同じ音声の確定では再認識しない")
   func partialThenCachedFinal() async throws {
-    let worker = StubHaasWorker()
+    let worker = StubHaasWorker(speechEnd: 3200)
     let recognizer = HaasSpeechRecognizer(worker: worker)
     var updates: [RecognitionUpdate] = []
     recognizer.onUpdate = { updates.append($0) }
@@ -320,7 +330,12 @@ struct HaasRecognizerTests {
     try recognizer.append(audio(3200, format: format))
     try await Task.sleep(for: .milliseconds(30))
     #expect(await worker.requests.count == 1)
-    await recognizer.finalizeSegment()
+    try await Task.sleep(for: .milliseconds(270))
+    try recognizer.append(audio(9600, format: format))
+    await VoxPoll.wait(
+      until: { updates.last?.isFinal == true }, deadline: voxNowMilliseconds() + 1000,
+      step: .milliseconds(5), now: voxNowMilliseconds)
+    try #require(recognizer.pauseCommitCount == 1)
     try await expectFirstPreview()
     try await recognizer.finish()
     #expect(updates.map(\.isFinal) == [false, true, false, true])
@@ -351,21 +366,19 @@ struct HaasRecognizerTests {
     await recognizer.abort()
   }
 
-  @Test("区切りの推論中に届いた音声は次の区間に残す")
-  func audioDuringCommitIsPreserved() async throws {
-    let worker = StubHaasWorker(delay: .milliseconds(40))
+  @Test("推論中に届いた音声を無音区切りの有無に応じて確定する", arguments: [true, false])
+  func audioDuringCommitIsPreserved(paused: Bool) async throws {
+    let worker = StubHaasWorker(delay: .milliseconds(40), speechEnd: paused ? 3200 : nil)
     let recognizer = HaasSpeechRecognizer(worker: worker)
     var updates: [RecognitionUpdate] = []
     recognizer.onUpdate = { updates.append($0) }
     let format = try await recognizer.start(onPreparation: nil)
-    try recognizer.append(audio(16000, format: format))
-    let commit = Task { await recognizer.finalizeSegment() }
-    try await Task.sleep(for: .milliseconds(10))
+    try await beginInference(recognizer, worker: worker, format: format)
     try recognizer.append(audio(8000, format: format))
-    await commit.value
     try await recognizer.finish()
-    #expect(updates.filter(\.isFinal).map(\.text) == ["音声16000", "音声8000"])
-    #expect(await worker.requests.map(\.count) == [32000, 16000])
+    #expect(recognizer.pauseCommitCount == (paused ? 1 : 0))
+    #expect(updates.filter(\.isFinal).map(\.text) == (paused ? ["音声16000", "音声8000"] : ["音声24000"]))
+    #expect(await worker.requests.map(\.count) == [32000, paused ? 16000 : 48000])
     await recognizer.abort()
   }
 
@@ -376,11 +389,8 @@ struct HaasRecognizerTests {
     var updates: [RecognitionUpdate] = []
     recognizer.onUpdate = { updates.append($0) }
     let format = try await recognizer.start(onPreparation: nil)
-    try recognizer.append(audio(16000, format: format))
-    let commit = Task { await recognizer.finalizeSegment() }
-    try await Task.sleep(for: .milliseconds(10))
+    try await beginInference(recognizer, worker: worker, format: format)
     await recognizer.abort()
-    await commit.value
     #expect(updates.isEmpty)
     _ = try await recognizer.start(onPreparation: nil)
     try recognizer.append(audio(4000, format: format))

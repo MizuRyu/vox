@@ -127,36 +127,25 @@ struct HaasWorkerTests {
     return Data(bytes: try #require(buffer.int16ChannelData?[0]), count: Int(buffer.frameLength) * 2)
   }
 
-  @MainActor
   @Test("生成上限の部分本文を破棄し、短い区間の認識と次の給餌を同じワーカーで続ける",
     arguments: ["split", "repeated"])
   func modelLimitContinuesRecording(mode: String) async throws {
     let assets = try fixture(mode: mode, model: .cohereNano)
     defer { try? FileManager.default.removeItem(at: assets.root) }
     let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
-    let recognizer = HaasSpeechRecognizer(model: .cohereNano, worker: worker)
-    var updates: [String] = []
-    recognizer.onUpdate = { if $0.isFinal { updates.append($0.text) } }
-    let format = try await recognizer.start(onPreparation: nil)
+    try await worker.prepare()
     let samples: [Int16] = [1, 2, 3, 4, 5]
-    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 5))
-    buffer.frameLength = 5
-    let channel = try #require(buffer.int16ChannelData?[0])
-    channel.update(from: samples, count: samples.count)
-    try recognizer.append(buffer)
-    await recognizer.finalizeSegment()
-    buffer.frameLength = 1
-    try recognizer.append(buffer)
-    try await recognizer.finish()
-    #expect(updates == [mode == "split" ? "前半後半" : "後半", "次の発話"])
-    await recognizer.abort()
+    let data = samples.withUnsafeBytes { Data($0) }
+    let first = try await worker.transcribe(data)
+    #expect(first == (mode == "split" ? "前半後半" : "後半"))
+    #expect(try await worker.transcribe(Data(data.prefix(2)), windowStartFrame: samples.count) == "次の発話")
+    await worker.shutdown()
     let lines = try String(contentsOf: assets.root.appendingPathComponent("chunks.jsonl"), encoding: .utf8)
     let chunks = try lines.split(separator: "\n").map { line in
       let fields = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
       let encoded = try #require(fields["pcm"] as? String)
       return try #require(Data(base64Encoded: encoded))
     }
-    let data = samples.withUnsafeBytes { Data($0) }
     #expect(chunks == [data, Data(data.prefix(4)), Data(data.dropFirst(4)), Data(data.prefix(2))])
   }
 

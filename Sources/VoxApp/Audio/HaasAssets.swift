@@ -156,10 +156,7 @@ struct HaasAssets: Sendable {
     try await download(Self.runtimeURL, to: archive, sha256: digests.archive)
     // .app のライブラリは本体と同じ署名で同梱する。非 bundle 実行時だけキャッシュへ展開する。
     let files = bundledLibrary == nil ? ["speech", "libspeech.4.dylib"] : ["speech"]
-    let result = ProcessRunner.run(
-      executable: "/usr/bin/unzip", arguments: ["-j", "-qq", archive.path] + files + ["-d", staging.path],
-      timeout: .seconds(30), outputLimit: 4096)
-    guard result.termination == .exited(0) else { throw HaasError.invalidAsset }
+    try unzip(archive, files: files, into: staging)
     let binary = staging.appendingPathComponent("speech")
     guard try Self.matches(binary, sha256: digests.executable) else { throw HaasError.invalidAsset }
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
@@ -169,6 +166,34 @@ struct HaasAssets: Sendable {
       guard try Self.matches(downloadedLibrary, sha256: digests.library) else { throw HaasError.invalidAsset }
       try replace(downloadedLibrary, at: library)
     }
+  }
+
+  private func unzip(_ archive: URL, files: [String], into staging: URL) throws {
+    guard !Task.isCancelled else { throw HaasError.invalidAsset }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+    process.arguments = ["-j", "-qq", archive.path] + files + ["-d", staging.path]
+    process.standardInput = FileHandle.nullDevice
+    // 標準出力と標準エラーを合わせて 4096 バイトまで許容する。
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = output
+    do { try process.run() } catch { throw HaasError.invalidAsset }
+    let reader = output.fileHandleForReading
+    var event = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+    var bytes = 0
+    while process.isRunning {
+      guard !Task.isCancelled, ContinuousClock.now < deadline, bytes <= 4096 else {
+        if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+        process.waitUntilExit()
+        throw HaasError.invalidAsset
+      }
+      if poll(&event, 1, 5) > 0 { bytes += reader.availableData.count }
+    }
+    guard process.terminationReason == .exit, process.terminationStatus == 0,
+      bytes + reader.readDataToEndOfFile().count <= 4096
+    else { throw HaasError.invalidAsset }
   }
 
   static var downloadConfiguration: URLSessionConfiguration {

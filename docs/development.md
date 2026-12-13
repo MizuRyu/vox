@@ -53,6 +53,7 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 | `swift test --no-parallel --filter 'DiscardedTranscriptTests\|discardedTextMenuItems\|discardedTextRecordingStart'` | 破棄本文の保持、メニューの表示・有効状態・操作、再開時の対象と HUD 本文・カーソルの初期化 |
 | `swift test --no-parallel --filter 'TranscriptEditorTests\|CaretTests\|SectionTests'` | カーソル位置への音声挿入、途中結果と手入力の保持、IME変換中の認識結果の保留、UTF-16の差分置換。ウィンドウ表示・マイク・キー送出なし |
 | `swift test --no-parallel --filter 'MicrophoneInputTests\|MicrophoneTests\|InputConfigurationTests\|SettingsViewTests\|recordingSessionSnapshot'` | 入力選択・設定の保存と固定・合成 Audio Unit の構成検証・全選択肢のオフスクリーン描画。マイクを開かない |
+| `swift test --no-parallel --filter Haas` | ランタイムの展開失敗時の配置防止、合成PCMによる無音区切りと推論中の録音終了、ワーカーの再利用 |
 | `just tooling-test` | pre-commit フック・配布・署名の隔離検査と、skill のスクリプト（`vox-add-dictionary` の `dictionary.py`、`vox-debug` の `voxlog.py`、`vox-input-habits` の `habits.py`）を合成データで叩く `Tests/Tooling/*-script-tests.sh` |
 
 検査は Swift Testing の testTarget 2 本です（ADR-013）。実プロセスの取り消しや、HUDのオフスクリーン検査でのウィンドウ数に、同じプロセスの別の検査が影響しないよう `--no-parallel` を指定します。pasteboardの検査では他アプリへの実際の貼り付けは行いません。
