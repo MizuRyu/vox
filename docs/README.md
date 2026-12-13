@@ -30,15 +30,15 @@
 | ファイル | 内容 |
 |---|---|
 | [specs/README.md](specs/README.md) | 仕様の索引と、どこを更新するか |
-| [specs/01-requirements.md](specs/01-requirements.md) | 要件、二段構成という設計の芯 |
+| [specs/01-requirements.md](specs/01-requirements.md) | 要件、録音中の直接編集と音声の確定 |
 | [specs/02-speech-engines.md](specs/02-speech-engines.md) | 採用エンジン、実測値、却下した候補 |
 | [specs/03-architecture.md](specs/03-architecture.md) | プロセス構成、キー体系、テキスト契約、挿入 |
-| [specs/05-text-postprocessing.md](specs/05-text-postprocessing.md) | フィラー除去、辞書、訂正（訂正 UI は未実装） |
+| [specs/05-text-postprocessing.md](specs/05-text-postprocessing.md) | フィラー除去、辞書、HUD での訂正 |
 | [specs/06-permissions-and-risks.md](specs/06-permissions-and-risks.md) | 権限と残っているリスク |
 | [specs/07-project-structure.md](specs/07-project-structure.md) | 目標のディレクトリ構成と責務の線 |
 | [specs/08-image-attachments.md](specs/08-image-attachments.md) | 貼った画像の保存とパスの挿入 |
 | [specs/references.md](specs/references.md) | 出典 |
-| [adr/README.md](adr/README.md) | 技術判断の理由と見直し条件（ADR 001〜039） |
+| [adr/README.md](adr/README.md) | 技術判断の理由と見直し条件（ADR 001〜040） |
 
 - 挙動を変えたら [specs/](specs/README.md) の該当ファイル、利用者に見える変更なら [usage.md](usage.md)、開発コマンドを変えたら [development.md](development.md)。
 - 「なぜそうしたか」が変わったら [adr/](adr/README.md) に追加する。既存の ADR は書き換えない。

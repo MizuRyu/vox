@@ -33,6 +33,8 @@ public struct TranscriptBuffer: Equatable, Sendable {
   /// 淡色の後ろにある確定本文と手入力（T21で`trailing`から改名）。
   public private(set) var tail: String
   public private(set) var caret: Int
+  // 淡色の伸縮に影響されないよう、head + tail 上の UTF-16 範囲を確定順に保持する。
+  private var speechSegments: [NSRange] = []
 
   /// `caret` に nil を渡すと全体の末尾（= `tail` の末尾）に置く。
   public init(head: String = "", tentative: String = "", tail: String = "", caret: Int? = nil) {
@@ -101,12 +103,47 @@ public struct TranscriptBuffer: Equatable, Sendable {
     let wasBeforeTentative = caret == headEnd
     let previousEnd = tentativeEnd
     let delta = (suffix as NSString).length - (tentative as NSString).length
+    let segment = NSRange(location: headEnd, length: suffix.utf16.count)
+    trackEdit(NSRange(location: headEnd, length: 0), replacementLength: segment.length, speechChange: true)
+    speechSegments.append(segment)
     head += suffix
     tentative = ""
     if wasBeforeTentative {
       caret = headEnd
     } else if caret >= previousEnd {
       caret = clampCaret(caret + delta)
+    }
+  }
+
+  /// HUD はこの範囲を通常の削除として NSTextView に渡し、標準 Undo にも記録する。
+  public var lastSpeechSegmentRange: NSRange? {
+    // 手入力の濁点などと結合した文字を、テキストビューがまとめて削除するのを防ぐ。
+    guard tentative.isEmpty, let range = speechSegments.last,
+      (text as NSString).rangeOfComposedCharacterSequences(for: range) == range else { return nil }
+    return range
+  }
+
+  @discardableResult
+  public mutating func undoLastSpeechSegment() -> Bool {
+    guard let range = lastSpeechSegmentRange else { return false }
+    return replace(range: range, with: "")
+  }
+
+  private mutating func trackEdit(_ range: NSRange, replacementLength: Int, speechChange: Bool) {
+    guard range.length > 0 || replacementLength > 0 else { return }
+    let delta = replacementLength - range.length
+    for index in speechSegments.indices.reversed() {
+      let segment = speechSegments[index]
+      if NSMaxRange(range) <= segment.location {
+        speechSegments[index].location += delta
+      } else if speechChange, range.location < NSMaxRange(segment) {
+        // 区間内に挿入した音声は必ず先に取り消すため、元の範囲を復元できる。
+        speechSegments[index].length += delta
+      } else if range.location < NSMaxRange(segment) {
+        // 変更した区間を飛ばして、それより前の音声を誤って削除しない。
+        speechSegments.removeFirst(index + 1)
+        return
+      }
     }
   }
 
@@ -144,6 +181,11 @@ public struct TranscriptBuffer: Equatable, Sendable {
   @discardableResult
   public mutating func replace(range: NSRange, with text: String) -> Bool {
     guard canEdit(range: range) else { return false }
+    var committedRange = range
+    if range.location >= tentativeEnd { committedRange.location -= tentativeEnd - headEnd }
+    let removesSpeech = text.isEmpty && range == lastSpeechSegmentRange
+    if removesSpeech { speechSegments.removeLast() }
+    trackEdit(committedRange, replacementLength: text.utf16.count, speechChange: removesSpeech)
     if tentative.isEmpty {
       // 淡色が無いので `head` と `tail` は地続き。合流させてから 1 本の文字列として編集する。
       head += tail

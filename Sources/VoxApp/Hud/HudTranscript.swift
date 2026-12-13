@@ -8,13 +8,17 @@ public final class HudModel: ObservableObject {
   @Published public var preparation: SpeechPreparationStage? {
     didSet { if let preparation { status = preparation.title } }
   }
-  /// 淡色より前に確定した分。音声の final と、それ以前に打った文字が入る（T21 で `committed` から改名）。
-  @Published public var head = ""
-  /// いま出ている淡色。並びは `head` と `tail` の**間**（T21）。
-  @Published public private(set) var tentative = ""
-  /// 淡色より後ろの確定本文。途中への音声挿入で残した文と、淡色の後ろに打った文字。
-  @Published public var tail = ""
-  private var caret: Int?
+  // 3 区画と音声の取り消し範囲を一緒に保持する。直接の再構築では範囲を引き継がない。
+  @Published public private(set) var transcript = TranscriptBuffer()
+  public var head: String {
+    get { transcript.head }
+    set { transcript = TranscriptBuffer(head: newValue, tentative: tentative, tail: tail) }
+  }
+  public var tentative: String { transcript.tentative }
+  public var tail: String {
+    get { transcript.tail }
+    set { transcript = TranscriptBuffer(head: head, tentative: tentative, tail: newValue) }
+  }
   private enum DeferredUpdate {
     case tentative(String)
     case final(String)
@@ -68,11 +72,6 @@ public final class HudModel: ObservableObject {
     self.logFinalText = logFinalText
   }
 
-  /// 3 区画をこの並びで組むのはここだけ。並びの規則は `TranscriptBuffer` が持つ（T21）。
-  public var transcript: TranscriptBuffer {
-    TranscriptBuffer(head: head, tentative: tentative, tail: tail, caret: caret)
-  }
-
   /// T18。右上のボタン。展開状態を反転して覚え、パネル側に高さの引き直しを頼む。
   public func toggleExpanded() {
     isExpanded.toggle()
@@ -93,28 +92,19 @@ public final class HudModel: ObservableObject {
       // 手編集後の途中挿入は、編集前の本文での挿入位置を特定できない。
       cleanedCommitted = edited ? nil : buffer.head + buffer.tail
     }
-    adopt(buffer)
+    transcript = buffer
     onTranscriptChange?()
   }
 
   /// 新しい淡色はカーソル位置から始め、更新中はその挿入位置を保つ。
   public func applyTentative(_ text: String) {
     guard !deferWhileComposing(.tentative(text)) else { return }
-    var buffer = transcript
-    buffer.applyTentative(text, at: buffer.caret)
-    adopt(buffer)
+    transcript.applyTentative(text, at: transcript.caret)
     onTranscriptChange?()
   }
 
-  private func adopt(_ buffer: TranscriptBuffer) {
-    head = buffer.head
-    tail = buffer.tail
-    tentative = buffer.tentative
-    caret = buffer.caret
-  }
-
   func setCaret(_ location: Int) {
-    caret = transcript.clampCaret(location)
+    if transcript.caret != location { transcript.setCaret(location) }
   }
 
   /// IMEの本文を反映してから、変換中に保留した音声を順に適用する。
@@ -124,7 +114,7 @@ public final class HudModel: ObservableObject {
       edited = true
       hadInput = true
     }
-    adopt(buffer)
+    transcript = buffer
     let updates = deferredUpdates
     deferredUpdates = []
     for update in updates {
@@ -147,12 +137,9 @@ public final class HudModel: ObservableObject {
 
   /// 破棄からの再開では、復元した本文の音声と手編集を分離できない。
   public func clearText(initialText: String = "") {
-    head = initialText
+    transcript = TranscriptBuffer(head: initialText)
     edited = false
     cleanedCommitted = initialText.isEmpty ? "" : nil
-    tentative = ""
-    tail = ""
-    caret = nil
     deferredUpdates = []
   }
 
@@ -327,6 +314,7 @@ public struct TranscriptEditor: NSViewRepresentable {
     private var buffer = TranscriptBuffer()
     /// `shouldChangeTextIn` で受理した変更。`textDidChange` で buffer に反映する。
     private var pendingEdit: (range: NSRange, text: String)?
+    private var compositionRange: NSRange?
     /// 自分で選択を戻している間の再入を止める。
     private var isAdjustingSelection = false
     /// T15。IME の変換中か。`model.isComposing` の元。sync / delegate で写す。
@@ -345,7 +333,7 @@ public struct TranscriptEditor: NSViewRepresentable {
       guard let storage = textView.textStorage else { return }
       // 変換中の文字列と選択を守る。認識結果はモデルで保留し、変換確定後に適用する。
       guard !textView.hasMarkedText() else {
-        setComposing(true)
+        beginComposition(in: textView)
         return
       }
       if isComposing || model.hasDeferredUpdates {
@@ -356,6 +344,8 @@ public struct TranscriptEditor: NSViewRepresentable {
       let desired = model.transcript
       if resetToken != model.resetToken {
         resetToken = model.resetToken
+        compositionRange = nil
+        pendingEdit = nil
         buffer = desired
         storage.setAttributedString(rendered(buffer))
         setSelection(textView, to: NSRange(location: buffer.caret, length: 0))
@@ -434,14 +424,15 @@ public struct TranscriptEditor: NSViewRepresentable {
     public func textDidChange(_ notification: Notification) {
       guard let textView = notification.object as? NSTextView else { return }
       let wasComposing = isComposing
-      let composing = textView.hasMarkedText()
-      setComposing(composing)
       // T15。変換中は buffer もモデルも動かさない。marked text は committed に入れない。
-      guard !composing else {
+      guard !textView.hasMarkedText() else {
+        beginComposition(in: textView)
         pendingEdit = nil
         return
       }
 
+      setComposing(false)
+      defer { compositionRange = nil }
       let beforeTyped = buffer.head.count + buffer.tail.count
       // 受理した編集を buffer に当てた回だけ、並びの食い違いを直す（想定外の経路の保険）。
       var appliedEdit = false
@@ -454,9 +445,10 @@ public struct TranscriptEditor: NSViewRepresentable {
       } else if let recovered = editableParts(of: textView.string) {
         // 変換の確定・取り消し（T15）、および shouldChangeTextIn を通らない経路（想定外）。
         // marked text が無くなった時点の実文字列から編集可能域（head / tail）を読み直す。
-        buffer = TranscriptBuffer(
-          head: recovered.head, tentative: buffer.tentative,
-          tail: recovered.tail, caret: textView.selectedRange().location)
+        if !applyComposition(textView.string) {
+          buffer = TranscriptBuffer(head: recovered.head, tentative: buffer.tentative, tail: recovered.tail)
+        }
+        buffer.setCaret(textView.selectedRange().location)
         // 変換確定で増えた分だけを typed_chars に数える（取り消しなら 0）。
         if wasComposing {
           let after = buffer.head.count + buffer.tail.count
@@ -478,7 +470,7 @@ public struct TranscriptEditor: NSViewRepresentable {
       guard !isAdjustingSelection, let textView = notification.object as? NSTextView else { return }
       // T15。変換中の選択は IME のもの（marked 範囲の中を指す）。丸めない。
       guard !textView.hasMarkedText() else {
-        setComposing(true)
+        beginComposition(in: textView)
         return
       }
       setComposing(false)
@@ -508,6 +500,28 @@ public struct TranscriptEditor: NSViewRepresentable {
     }
 
     // MARK: 補助
+
+    private func beginComposition(in textView: NSTextView) {
+      setComposing(true)
+      let marked = textView.markedRange()
+      let replaced = buffer.length + marked.length - textView.string.utf16.count
+      if compositionRange == nil, replaced >= 0, marked.location <= buffer.length {
+        compositionRange = NSRange(location: marked.location, length: replaced)
+      }
+    }
+
+    // 同じ文字が並ぶと、差分だけでは手入力と音声の区別がつかない。変換開始時の範囲を使う。
+    private func applyComposition(_ string: String) -> Bool {
+      guard let range = compositionRange else { return false }
+      let length = string.utf16.count - buffer.length + range.length
+      guard length >= 0, range.location + length <= string.utf16.count else { return false }
+      let replacement = (string as NSString).substring(with: NSRange(location: range.location, length: length))
+      var updated = buffer
+      guard updated.replace(range: range, with: replacement),
+        updated.text.utf16.elementsEqual(string.utf16) else { return false }
+      buffer = updated
+      return true
+    }
 
     /// T21。編集を拒否した回を stderr に残す（`Vox` の `voxLog` と同じ行形式）。
     private func logEditRejected(_ range: NSRange) {
@@ -572,6 +586,27 @@ public final class TranscriptTextView: NSTextView {
   weak var coordinator: TranscriptEditor.Coordinator?
   /// why: 検査が利用者のクリップボードを読まないため（`save` の `store` と同じ理由）。
   var pasteboard = NSPasteboard.general
+
+  // ⌃単独の組み合わせはキー等価を経由せず本文に届く場合もある。
+  public override func keyDown(with event: NSEvent) {
+    if let edit = HudEditCommand(event: event), performHudCommand(edit, repeated: event.isARepeat) { return }
+    super.keyDown(with: event)
+  }
+
+  func performHudCommand(_ edit: HudEditCommand, repeated: Bool) -> Bool {
+    guard edit == .undoLastSpeechSegment || edit == .toggleExpanded else { return false }
+    guard !repeated, let model = coordinator?.model, !hasMarkedText(), !model.isComposing,
+      !model.hasDeferredUpdates else { return true }
+    if edit == .toggleExpanded {
+      model.toggleExpanded()
+    } else if let range = model.transcript.lastSpeechSegmentRange,
+      string.utf16.elementsEqual(model.transcript.text.utf16) {
+      breakUndoCoalescing()
+      setSelectedRange(range)
+      insertText("", replacementRange: range)
+    }
+    return true
+  }
 
   public override func paste(_ sender: Any?) {
     guard let coordinator else {

@@ -9,27 +9,22 @@
 現在の経路は `SpeechLane`（入力・変換・保存）→ `SpeechRecognizer`（`HaasSpeechRecognizer` / `AppleSpeechRecognizer`）→ `SpeechLane`（確定追記・世代管理）→ `VoxController`（辞書の表記置換 → フィラー除去 → 句読点。`CommittedText.clean`）→ HUD → `InsertionCoordinator` → `Injector`。
 録音セッションと認識実行は 1 回分の値として生成・破棄します（`RecordingSession` と `RecognitionRun`）。
 長寿命の `VoxController` / `SpeechLane` は現在の録音を1つだけ持ち、開始で作って終了で捨てます。HaasまたはCohereの選択中の取得済みモデルは、ホットキーを有効にしたあとに先読みし、確定・通常の破棄・待機時間の経過では正常なワーカーを保持します。モデルを切り替えると旧ワーカーの終了後に新しい認識器を準備します。Appleへの切替時とVox終了時には解放します（[ADR-034](../adr/034-haas-hot-standby.md)）。
-以下の図は確定レーンを含む将来構成であり、RingBuffer・ConfirmLaneは現在の本体には未実装です。現在のSilero VADはHaasWorker内で動きます。
-辞書は認識後の表記置換（[ADR-019](../adr/019-dictionary-surface-replacement.md)）だけが入っており、辞書からのデコード段の語彙バイアスと読み一致は未実装です。確定後の辞書置換は全モデルで共通です。
+Silero VAD は Haas と Cohere で共用する `HaasWorker` 内で新着音声を判定する。辞書の表記置換は全モデルで音声の確定差分だけに適用する（[ADR-019](../adr/019-dictionary-surface-replacement.md)）。
 
 ```
-┌─ AudioTap ────────── 入力専用 AUHAL（通話向け処理は AVAudioEngine）, 16kHz mono
-│      ↓
-├─ RingBuffer ──────── 直近 30 秒を保持（確定レーンの再投入元 + 押下前プリロール）
-│      ↓         ↓
-│  StreamLane   VAD ──── 発話区切り検出
-│  (速報)         ↓
-│      ↓      ConfirmLane (確定)
-│      └────→ TextStore ←────┘
-│                 ↓  committed / tentative + revision
-│           DictionaryPass ── 語彙バイアス + 読み一致置換
-│                 ↓
-│           JapanesePostPass ── CJK 前後の空白・約物整形
-│                 ↓
-├─ HudPanel ────────── NSPanel(.nonactivatingPanel), floating level
-│                 ↑
-├─ HotkeyMonitor ───── 自前 CGEventTap
-└─ Injector ───────── promise pasteboard + 合成 Cmd+V
+HotkeyMonitor → VoxController → RecordingSession
+  ↓ 録音開始
+SpeechLane → 選択した認識器
+  │           ├ HaasSpeechRecognizer → HaasWorker → Silero VAD と speech.cpp
+  │           └ AppleSpeechRecognizer → SpeechTranscriber
+  ↓ 認識結果
+VoxController.acceptText
+  ├ 確定差分 → CommittedText.clean → HudModel.commitFinal
+  └ 途中結果 → HudModel.applyTentative
+                ↓
+HudPanel → TranscriptEditor ⇄ HudModel.transcript（TranscriptBuffer）
+                ↓ 録音終了・編集と添付の完了
+InsertionCoordinator → Injector → 元の入力先へ ⌘V
 ```
 
 ## なぜ native Swift なのか
@@ -93,8 +88,10 @@ AUHAL からは機器のサンプルレートとチャンネル数の float32 �
 | 設定したキー（設定「押している間だけ録音」。既定は使わない。修飾キー 1 つか組み合わせ。[ADR-039](../adr/039-hold-to-talk-any-shortcut.md)） | 押し続けて開始 / 離して**確定して挿入** | グローバル。修飾キー 1 つは 300ms 押し続け、その間にほかの入力が無いときだけ開始し、出来事は飲まない。組み合わせは押した時点で開始し、離すまでそのキーを飲む |
 | `esc` | 破棄して閉じる | 挿入しない |
 | `⌘V` `⌘C` `⌘X` `⌘A` `⌘Z` `⌘⇧Z` | HUD の本文を編集 | HUD が key の間だけ。Edit メニューを通さず HUD の first responder へ直接送る（`HudEditCommand`） |
-| `⌃Z`（将来案・未実装） | 直前セグメントを訂正 | 専用訂正モードの案 |
-| `⌘D`（将来案・未実装） | 選択語を辞書に追加 | 専用訂正モードの案 |
+| `⌃Z` | 直前に確定した音声 1 区間を取り消す | HUD の本文にフォーカスがあり、淡色がないときだけ |
+| `⌘⇧E` | 全文表示と折りたたみを切り替える | 上段のクリックと同じ `HudModel.toggleExpanded()` を使う |
+
+どちらも IME 変換中とキーリピートでは実行しない。`⌃Z` はキー等価と本文の `keyDown` の両方で受け付ける。グローバルな録音操作には登録しない。
 
 ### HUDの移動と再表示
 
@@ -185,13 +182,15 @@ HUD の展開時の高さは、本文と同じ書体の TextKit で測り、画�
   2026-09-24 の実機ログでは HUD が 25 秒間 key を保持した（`hud_key state=resigned since_key_ms=25099`）。再現しない場合がある
   HUD を常時 key にする設計（R14）では `show()` で取り直しているが、維持されるかは実機確認が要る
 
-## テキスト契約 — Handy 方式を採用する
+## 認識結果と HUD 本文の同期
 
 現在は認識レーンの `committed` / `tentative` を HUD の `TranscriptBuffer` に反映します。
 HUD 本文は **`head + tentative + tail`** の 3 区画。
 `head`は未確定音声より前の確定本文、`tail`はその後ろの確定本文と手入力。
 新しい認識区間はカーソル位置で確定本文を前後に分け、間に`tentative`を置く。音声確定時は`head`へ追記して`tentative`を空にし、`tail`を残す。更新中は挿入位置を固定し、カーソル移動は次の区間に反映する（[ADR-033](../adr/033-speech-insertion-at-caret.md)）。
 編集位置は全文の UTF-16 オフセットで管理し、`tentative` 内部は直接編集しない。
+
+`TranscriptBuffer` は淡色を除いた `head + tail` 上で、空でない確定差分の UTF-16 範囲を確定順に保持する。手入力で区間の前が変化したら範囲を移動し、区間の後ろの編集では維持する。区間内に別の音声を挿入した場合は内側から順に取り消せる。内部の手編集や範囲をまたぐ置換では、その区間とそれ以前の履歴を無効化する。手入力の濁点が音声の文字と結合した場合も、文字を分割する取り消しは実行しない。IME の置換位置を復元できない場合や本文の再構築時にも履歴を破棄する。`⌃Z` は本文ビューの削除経路を通り、削除位置にカーソルを置く。認識器の確定原文は変更しない。
 
 モデルはカーソル位置を保持し、ビューは共通の前後を残した差分だけを置換する。IME変換中は音声更新を保留し、変換結果を反映してから順に適用する。隣接する未確定結果の更新は最新の1つにまとめる。
 通常の認識更新はモデルからビューへ同期的に反映する。SwiftUIの再描画待ちの間に打った文字で、未描画の音声を上書きしないためである。録音の確定前にIMEを確定し、保留した更新も本文へ反映する。
@@ -200,23 +199,11 @@ Apple の音声確定は `SpeechTranscriber` が `isFinal` を返した時に起
 Appleでは発話の後に無音が 700 ms 続き、前回の区切りから 1,500 ms 以上経ち、未確定の本文があれば、`SpeechLane.finalizeSegment()` で給餌済みの位置まで確定する。
 無音はノイズ床 × 4（発話開始と同じしきい値）を下回った状態。判定は VoxCore の `PauseCommitPolicy` が持ち、締めが走っている間は判定しない。
 
-HaasとCohereは録音開始時と区間の確定後、途中結果が空の間は200ms間隔で新着音声を確認する。文字が出ると、その文字を返した処理の開始時刻を起点に500ms間隔へ戻す。推論が更新周期以上かかったときは完了時刻を起点にし、推論中に次の要求は積まない。
+HaasとCohereは途中結果が空の間と、Silero VADの発話終端が判定済み音声の末尾より前にある間は、200ms間隔で新着音声を確認する。文字の表示中で発話が継続・再開した場合は500ms間隔とする。推論中に届いた未判定の音声は無音時間に含めない。通常は処理の開始時刻を起点とし、処理時間が次の更新周期以上なら完了時刻からその周期を待つ。推論中に次の要求は積まない。
 
 途中結果は淡色で表示し、無音・終了で確定する。連続発話が12秒に達したら直前2秒の静かな位置を選ぶが、すでに表示した音声より前へ境界を戻さない。途中で打った文字との順序を保つためである。終了時は次の更新周期を待たない。推論とパイプ待ちは MainActor の外で行う。HaasWorker内のストリーミングVADが新着音声を判定し、発話区間が増えない間は認識とHUD更新を止める。文中の間は残す。発話の終端はSileroから取得し、その終端から700ms以上の無音を認識更新時に検出すると確定する。初期のRMSノイズ床に声が混ざり発話時刻が取れない場合も、ワーカーの確定はRMSを待たない。判定までの遅れは次の更新までの待ち時間と推論時間による。保存はVADの前で行う。無発話の窓から空の確定イベントをHUDへ送らない。文末として区切った無音・終了の確定には`completesSentence`を付け、句読点補完へ渡す。12秒上限の区切りには付けず、節の途中を文末扱いしない。
 
-以下の `StreamTextEvent` は初期のイベント契約案。現在の HUD の型・編集モデルを表すものではありません。
-
-`StreamTextEvent { committed, tentative, revision }` の 2 段テキスト契約にします。
-
-- `committed` は**追記専用**。一度出したら動かさない → UI 側でフリッカが原理的に起きない
-- `tentative` はモデルが書き換えうる suffix
-- `revision` 番号で順序を保証する
-
-VoiceInk は「単語を正規化して 3 回一致したら確定」する `WordAgreementEngine` を実装していますが、
-**日本語は分かち書きがないためこの方式は移植できません**。文字 / subword 単位で確定判定するしかなく、
-これも真のストリーミングモデルを選ぶ理由になります。
-
-## テキスト挿入 — 全実装共通の地雷を最初から避ける
+## テキスト挿入
 
 クリップボード + 合成 Cmd+V に業界が収束しています。ただし**クリップボード復元のタイミングが共通の地雷**で、
 各実装の待ち時間が VoiceInk 0.25s / Whispering 0.1s / OpenWhispr 0.45s / Hex 0.5s / OpenSuperWhisper **1.5s**
@@ -232,11 +219,7 @@ VoiceInk は「単語を正規化して 3 回一致したら確定」する `Wor
 Cmd+V のキーイベントを作成してから本文の promise を置く。元のクリップボードの全形式を退避するのは復元する回だけで、
 本文を残す回は以前のデータを読み出さない。イベントを作れなかった回はクリップボードを変更しない。
 
-合わせて最初から入れるもの:
-
-- **V の keycode を `TISCopyCurrentKeyboardLayoutInputSource` + `UCKeyTranslate` で解決** (日本語配列・非 QWERTY 対策)
-- `org.nspasteboard.ConcealedType` / `TransientType` を併記してクリップボード履歴ツールに拾わせない（貼り付けの間だけ。残す設定では置き直しで外れる）
-- **Chromium / Electron 相手には `AXManualAccessibility` を明示 ON** (TypeWhisper が実装)
+V のキーコードは `TISCopyCurrentKeyboardLayoutInputSource` と `UCKeyTranslate` で解決する。貼り付け中は `org.nspasteboard.ConcealedType` を付け、本文を残す場合は実データに置き換えるときに外す。
 
 ### 確定の後の表示と自動 Enter
 
@@ -244,10 +227,3 @@ Cmd+V のキーイベントを作成してから本文の promise を置く。�
 - 文言を出すのは確定の前に録音が終わった時だけ（マイクの権限、開始の失敗、録音中の入力デバイス変化で本文が空だった時）
 - 自動 Enter は、入力欄を読み返して「元の内容 + 貼った本文」と一致した時にすぐ送る（ADR-014）。読み返せない時と、読めても一致しない時は、設定「ターミナルでもEnterを押す」（`auto_enter_unverified`）がオンの時だけ、貼り付けから 0.5 秒待って同じアプリ・ウィンドウなら送る。読めることで、読めない入力欄より送られにくくしない（[ADR-035](../adr/035-readback-never-lowers-auto-enter.md)）
 - ターミナル（Terminal.app、Ghostty、cmux、iTerm2、Warp）は、画面を読めても読み返しに使わず、読み返せないアプリとして扱う（[ADR-025](../adr/025-terminals-never-read-back.md)。判定は `AutoEnterGate.readsBack`）
-
-## RingBuffer
-
-状態: 未実装（将来）。
-
-直近 30 秒の PCM を保持します。用途は 2 つ。確定レーンの再投入元と、**ホットキー押下前のプリロール**
-(押した瞬間の言い出しを取りこぼさない)。

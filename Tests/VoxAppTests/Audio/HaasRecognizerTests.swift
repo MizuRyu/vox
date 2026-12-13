@@ -55,6 +55,27 @@ private actor StubHaasWorker: HaasTranscribing {
 @Suite("Haas: 認識のライフサイクル", .serialized)
 @MainActor
 struct HaasRecognizerTests {
+  @Test("途中結果の表示中でも発話終端後は200ms周期で700msの無音を確定する")
+  func silenceAfterPreview() async throws {
+    let worker = StubHaasWorker(speechEnd: 8000)
+    let recognizer = HaasSpeechRecognizer(worker: worker)
+    var updates: [RecognitionUpdate] = []
+    recognizer.onUpdate = { updates.append($0) }
+    let format = try await recognizer.start(onPreparation: nil)
+    try await Task.sleep(for: .milliseconds(210))
+    try recognizer.append(audio(16000, format: format))
+    await VoxPoll.wait(until: { !updates.isEmpty }, deadline: voxNowMilliseconds() + 1000,
+      step: .milliseconds(5), now: voxNowMilliseconds)
+    try #require(updates.last?.isFinal == false)
+    try await Task.sleep(for: .milliseconds(210))
+    try recognizer.append(audio(3200, format: format))
+    await VoxPoll.wait(until: { updates.last?.isFinal == true }, deadline: voxNowMilliseconds() + 200,
+      step: .milliseconds(5), now: voxNowMilliseconds)
+    #expect(updates.map(\.isFinal) == [false, true])
+    #expect(recognizer.pauseCommitCount == 1)
+    await recognizer.abort()
+  }
+
   @Test("先読みで取得済みモデルが見つからなくても、通常の録音準備で取得できる")
   func missingCachedAssetsDoNotBlockRecording() async throws {
     let worker = StubHaasWorker(cachedAssetsMissing: true)

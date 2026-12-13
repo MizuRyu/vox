@@ -6,6 +6,60 @@ import VoxCore
 
 @Suite("Transcript: head / tentative / tail")
 struct SectionTests {
+  @Test("確定済み音声の途中へ別の音声を挿入した場合も、確定の逆順に取り消せる")
+  func undoNestedSpeech() {
+    var buffer = TranscriptBuffer()
+    buffer.commitFinal("左右")
+    buffer.commitFinal("中", at: 1)
+    buffer.undoLastSpeechSegment()
+    #expect(buffer.text == "左右")
+    buffer.undoLastSpeechSegment()
+    #expect(buffer.text.isEmpty)
+  }
+
+  @Test("音声と手入力が同じ書記素に結合したら取り消しで分割しない")
+  func undoPreservesCombinedInput() {
+    var buffer = TranscriptBuffer()
+    buffer.commitFinal("か")
+    buffer.insertTyped("\u{3099}", at: buffer.length)
+    #expect(buffer.undoLastSpeechSegment() == false)
+    #expect(buffer.text == "が")
+  }
+
+  @Test("確定順に音声だけを取り消し、復元本文と淡色の前後の手入力を残す")
+  func undoSpeechInCommitOrder() {
+    var buffer = TranscriptBuffer(head: "復元")
+    buffer.commitFinal("先")
+    buffer.applyTentative("候補", at: 1)
+    buffer.insertTyped("🙂", at: buffer.headEnd)
+    buffer.insertTyped("手", at: buffer.tentativeEnd)
+    #expect(buffer.undoLastSpeechSegment() == false)
+    buffer.applyTentative("長い候補")
+    buffer.commitFinal("後。")
+    #expect(buffer.undoLastSpeechSegment() == true)
+    #expect(buffer.text == "復🙂手元先")
+    #expect(buffer.caret == 3)
+    #expect(buffer.undoLastSpeechSegment() == true)
+    #expect(buffer.text == "復🙂手元")
+    #expect(buffer.undoLastSpeechSegment() == false)
+  }
+
+  @Test("音声の内部を編集したら、その区間もそれ以前の区間も取り消さない")
+  func editedSpeechStopsUndo() {
+    var buffer = TranscriptBuffer()
+    buffer.commitFinal("前")
+    buffer.commitFinal("確定")
+    buffer.insertTyped("手", at: 2)
+    buffer.commitFinal("後")
+    #expect(buffer.undoLastSpeechSegment() == true)
+    #expect(buffer.undoLastSpeechSegment() == false)
+    #expect(buffer.text == "前確手定")
+    buffer.commitFinal("音声")
+    buffer.replace(range: NSRange(location: 3, length: 2), with: "修正")
+    #expect(buffer.undoLastSpeechSegment() == false)
+    #expect(buffer.text == "前確手修正声")
+  }
+
   @Test("ためらいだけを除去しても、淡色の後ろへ打った文字を残す")
   func hesitationKeepsTypedTail() {
     var buffer = TranscriptBuffer(head: "前の文。", tentative: "えっと。", tail: "手入力")

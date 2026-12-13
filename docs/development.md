@@ -47,6 +47,7 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 |---|---|
 | `swift build --product Vox` | アプリ本体のビルド。起動しない |
 | `swift test --no-parallel`（VoxCoreTests / VoxAppTests） | 文字順序・編集・フィラー・パス整形・直列化・送出手順（VoxCore）と、設定の保存・HUD の描画・pasteboard・常駐（VoxApp） |
+| `swift test --no-parallel --filter 'SectionTests\|CaretTests\|TranscriptEditorTests\|KeyEquivalentTests'` | 音声区間の取り消しと手入力の保護、IME 変換、HUD の展開と標準編集キーの配送 |
 | `swift test --no-parallel --filter 'DictionaryTests\|FillerTests\|QuestionMarkTests'` | 辞書の文字種境界、引用・コード・URLの保護、フィラー除去の有無と句読点の整理 |
 | `swift test --no-parallel --filter 'TranscriptEditorTests\|SerializationTests\|discardedTextRecordingStart\|SettingsViewTests'` | 削除・IME 変換の履歴判定、手編集前の確定本文、旧履歴の復号、再開時の初期化、辞書の再読込と保存競合 |
 | `Tests/Tooling/dictionary-script-tests.sh` | 合成履歴からの訂正ペア集計と全文の非表示、辞書の原子的置換・権限・失敗時の原本維持。`just tooling-test` と `just verify` に含む |
@@ -116,7 +117,7 @@ VOX_ENGINE_REPLAY_AUDIO="$PWD/z-ai/2026-10-28-speech-streaming-check/input.aiff"
 
 `SpeechGateTests` は同じ発話区間の再認識を抑止することを検査する。`HaasWorkerTests.recognitionRequestFields` はHaasとCohereの認識要求が `type`、`id`、`sample_rate` の3項目であることを検査する。
 
-`HaasPreviewScheduleTests`は空結果の200ms周期、表示中の500ms周期、強制確定後の200ms周期を境界時刻で検査する。`HaasRecognizerTests.partialThenCachedFinal`は連続する2区間の初回表示と、確定時の結果再利用を検査する。
+`HaasPreviewScheduleTests`は途中結果が空の間と発話終端後の200ms周期、文字表示中の発話継続・再開時の500ms周期、遅延時の待機を境界時刻で検査する。`HaasRecognizerTests.silenceAfterPreview`は発話終端後の次の200msで無音が700msに達する回の確定を検査する。`HaasRecognizerTests.partialThenCachedFinal`は連続する2区間の初回表示と、確定時の結果再利用を検査する。
 
 `HaasRecognizerTests.speechEndpointCommitsPreview`は音量床を待たないVAD終端の確定を検査する。`boundedWindowsCoverAllFrames`は12秒区切りの音声と時刻を保ち、途中を文末扱いしないことも確認する。`QuestionMarkTests`はHaasの文末補完と既存約物・途中の節の保護、`FillerTests` / `SectionTests.hesitationKeepsTypedTail`は表記・引用・返事・除去後の手入力を検査する。
 

@@ -10,6 +10,78 @@ import VoxCore
 @MainActor
 @Suite("Hud: 本文の描画と編集の可否")
 struct TranscriptEditorTests {
+  @Test("HUDの⌃Zは音声だけを取り消し、⌘⇧Eは本文を保ったまま展開を切り替える")
+  func speechAndExpansionShortcuts() throws {
+    let (model, coordinator, textView, _) = try editor()
+    defer { withExtendedLifetime(coordinator) {} }
+    let panel = VoxPanel(contentRect: textView.frame, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: true)
+    panel.contentView = textView.enclosingScrollView ?? textView
+    try #require(panel.makeFirstResponder(textView))
+    func press(_ key: String, _ flags: NSEvent.ModifierFlags, repeated: Bool = false) throws {
+      let event = try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: panel.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: repeated, keyCode: 0))
+      #expect(panel.performKeyEquivalent(with: event))
+    }
+    let expanded = model.isExpanded
+    let oldValue = UserDefaults.standard.object(forKey: HudModel.expandedKey)
+    defer { UserDefaults.standard.set(oldValue, forKey: HudModel.expandedKey) }
+    model.commitFinal("前")
+    model.applyTentative("候補")
+    try press("z", .control)
+    #expect(textView.string == "前候補")
+    model.commitFinal("音声")
+    textView.insertText("手", replacementRange: textView.selectedRange())
+    try press("E", [.command, .shift])
+    #expect(model.isExpanded != expanded)
+    try press("E", [.command, .shift])
+    #expect(model.isExpanded == expanded)
+    #expect(textView.string == "前音声手")
+    try press("z", .control)
+    try press("z", .control, repeated: true)
+    #expect(textView.string == "前手")
+    #expect(textView.selectedRange() == NSRange(location: 1, length: 0))
+    #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 1))
+    #expect(model.transcript.text == textView.string)
+    #expect(model.edited && model.cleanedText == "前音声")
+    #expect(model.typedCharacters == 1)
+    textView.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: textView.selectedRange())
+    coordinator.sync(textView)
+    try press("z", .control)
+    #expect(textView.hasMarkedText() && textView.string == "前あ手")
+    textView.insertText("亜", replacementRange: textView.markedRange())
+    coordinator.sync(textView)
+    #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 1))
+    try press("z", .control)
+    #expect(textView.string == "亜手")
+    #expect(model.transcript.text == textView.string)
+    expectNoVisibleWindows()
+  }
+
+  @Test("同じ語へのIME置換は音声扱いせず、直接届いた⌃Zでも手入力を残す")
+  func compositionInvalidatesSpeech() throws {
+    let (model, coordinator, textView, _) = try editor()
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0, windowNumber: 0,
+      context: nil, characters: "\u{1a}", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6))
+    model.commitFinal("本文")
+    textView.setSelectedRange(NSRange(location: 0, length: 2))
+    textView.setMarkedText("ほんぶん", selectedRange: NSRange(location: 4, length: 0),
+      replacementRange: textView.selectedRange())
+    coordinator.sync(textView)
+    textView.insertText("本文", replacementRange: textView.markedRange())
+    coordinator.sync(textView)
+    model.commitFinal("続き")
+    textView.keyDown(with: event)
+    #expect(textView.string == "本文")
+    textView.keyDown(with: event)
+    #expect(textView.string == "本文")
+    #expect(model.transcript.text == "本文")
+    withExtendedLifetime(coordinator) {}
+  }
+
   @Test("展開時の高さは全文レイアウトと一致し、画面の半分を超えない")
   func expandedHeightMatchesFullLayout() {
     let texts = [

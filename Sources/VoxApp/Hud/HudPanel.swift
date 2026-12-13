@@ -161,6 +161,14 @@ struct HudView: View {
   }
 }
 
+extension HudEditCommand {
+  init?(event: NSEvent) {
+    let flags = event.modifierFlags
+    self.init(key: event.charactersIgnoringModifiers ?? "", command: flags.contains(.command),
+      shift: flags.contains(.shift), option: flags.contains(.option), control: flags.contains(.control))
+  }
+}
+
 /// borderless の NSWindow は既定で key になれない。`makeKey()` を効かせるために上書きする。
 /// `.nonactivatingPanel` なので key になってもアプリは activate されない（前面アプリは変わらない）。
 final class VoxPanel: NSPanel {
@@ -173,17 +181,14 @@ final class VoxPanel: NSPanel {
   /// ⌘V などの定義は Edit メニューにしか無く、アプリが active でない間は届かない疑いがある。
   /// main menu を通さず first responder へ直接送る。key を取り返す処理は入れない（他アプリへ移った時と衝突する）。
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let edit = HudEditCommand(event: event)
+    if let editor = firstResponder as? TranscriptTextView, let edit,
+      editor.performHudCommand(edit, repeated: event.isARepeat) { return true }
     if super.performKeyEquivalent(with: event) { return true }
-    let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-    guard
-      let edit = HudEditCommand(
-        key: event.charactersIgnoringModifiers ?? "", command: flags.contains(.command),
-        shift: flags.contains(.shift), option: flags.contains(.option),
-        control: flags.contains(.control))
-    else { return false }
+    guard let edit else { return false }
     let handled = firstResponder?.tryToPerform(Selector(edit.actionName), with: self) ?? false
     // why: キー文字は出さない（打った内容の手がかりになる）。修飾キーの種類だけ。
-    voxLog("hud_key_equivalent modifiers=\(flags.contains(.shift) ? "cmd+shift" : "cmd") handled=\(handled)")
+    voxLog("hud_key_equivalent modifiers=\(event.modifierFlags.contains(.shift) ? "cmd+shift" : "cmd") handled=\(handled)")
     return handled
   }
 

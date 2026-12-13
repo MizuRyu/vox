@@ -148,13 +148,17 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
         run.failure = error
         voxLog("recognition_failed engine=\(engine.rawValue)")
       }
-      run.previewSchedule.finishUpdate(at: voxNowMilliseconds(), hasPreview: !run.previewText.isEmpty)
       run.inference = nil
       if run.acceptingAudio { self.schedule(run) }
     }
   }
 
   private func recognize(_ run: HaasRecognitionRun) async throws {
+    var speechEnded = false
+    defer {
+      run.previewSchedule.finishUpdate(
+        at: voxNowMilliseconds(), hasPreview: !run.previewText.isEmpty, speechEnded: speechEnded)
+    }
     while self.run === run, run.audio.frameCount > 0 {
       try Task.checkCancellation()
       let finishing = !run.acceptingAudio
@@ -174,15 +178,17 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
       guard self.run === run else { return }
       let speechEnd = await worker.speechEndFrame()
       guard self.run === run else { return }
-      let paused = !isFinal && speechEnd.map {
-        end - $0 >= Int(PauseCommitPolicy.silenceMilliseconds * 16)
-      } == true && (!text.isEmpty || !run.previewText.isEmpty)
+      // 推論中に追加された未判定のフレームを無音として扱わない。
+      let silenceFrames = speechEnd.map { end - $0 } ?? 0
+      let paused = !isFinal && silenceFrames >= Int(PauseCommitPolicy.silenceMilliseconds * 16)
+        && (!text.isEmpty || !run.previewText.isEmpty)
       if paused {
         isFinal = true
         pauseCommitCount += 1
         voxLog("segment_finalized reason=pause engine=\(engine.rawValue) pending=false")
       }
       if isFinal {
+        speechEnded = false
         let hadPreview = !run.previewText.isEmpty
         run.audio.consume(frames: count)
         run.previewEndFrame = run.audio.startFrame
@@ -194,6 +200,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
           ], completesSentence: paused || (finishing && run.audio.frameCount == 0)))
         }
       } else {
+        speechEnded = silenceFrames > 0
         let changed = text != run.previewText
         run.previewEndFrame = end
         run.previewText = text

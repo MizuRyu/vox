@@ -2,6 +2,20 @@ import Testing
 import VoxCore
 
 struct HaasPreviewScheduleTests {
+  @Test("文字表示中は発話終端後だけ200msで確認し、発話再開で500msに戻る")
+  func silenceIntervalAndCooldown() {
+    var schedule = HaasPreviewSchedule(startMilliseconds: 0)
+    schedule.finishUpdate(at: 100, hasPreview: true, speechEnded: true)
+    let silent = [199, 200].filter { schedule.beginUpdate(at: Double($0), hasPreview: true) }
+    #expect(silent == [200])
+    schedule.finishUpdate(at: 410, hasPreview: true, speechEnded: true)
+    let delayed = [410, 609, 610].filter { schedule.beginUpdate(at: Double($0), hasPreview: true) }
+    #expect(delayed == [610])
+    schedule.finishUpdate(at: 650, hasPreview: true, speechEnded: false)
+    let resumed = [810, 1109, 1110].filter { schedule.beginUpdate(at: Double($0), hasPreview: true) }
+    #expect(resumed == [1110])
+  }
+
   @Test("空の結果が続く間は200ms、文字が出た直後からは500msごとに更新する")
   func previewIntervals() {
     var schedule = HaasPreviewSchedule(startMilliseconds: 1000)

@@ -6,6 +6,27 @@ import VoxCore
 
 @Suite("Transcript: caret と本文バッファ")
 struct CaretTests {
+  @Test("発話の両端に同じ文字を入力してもUTF-16で音声の範囲だけを取り消す")
+  func undoFollowsBoundaryEdits() {
+    var buffer = TranscriptBuffer(head: "前後")
+    buffer.commitFinal("🙂", at: 1)
+    buffer.insertTyped("🙂", at: 1)
+    buffer.insertTyped("🙂", at: 5)
+    buffer.replace(range: NSRange(location: 0, length: 1), with: "先頭")
+    #expect(buffer.undoLastSpeechSegment() == true)
+    #expect(buffer.text == "先頭🙂🙂後")
+    #expect(buffer.caret == 4)
+  }
+
+  @Test("音声の取り消しは⌃Z、展開は⌘⇧Eだけに割り当てる")
+  func correctionShortcuts() {
+    #expect(HudEditCommand(key: "z", command: false, shift: false, option: false, control: true) == .undoLastSpeechSegment)
+    #expect(HudEditCommand(key: "E", command: true, shift: true, option: false, control: false) == .toggleExpanded)
+    #expect(HudEditCommand(key: "e", command: true, shift: false, option: false, control: false) == nil)
+    #expect(HudEditCommand(key: "z", command: true, shift: false, option: false, control: true) == nil)
+    #expect(HudEditCommand(key: "z", command: false, shift: true, option: false, control: true) == nil)
+  }
+
   @Test("差分置換は前後の文字と書記素を残し、UTF-16の表現差も反映する")
   func replacementPreservesGraphemeBoundaries() throws {
     for (current, desired) in [
