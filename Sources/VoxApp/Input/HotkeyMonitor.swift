@@ -19,8 +19,6 @@ private struct EventBox: @unchecked Sendable {
 enum HotkeyEvent {
   case toggle(atMilliseconds: Double)
   case escape(atMilliseconds: Double)
-  /// M3。コマンドパレット（既定 ⌃P）。
-  case palette(atMilliseconds: Double)
   /// ADR-037。長押しのキーを閾値まで押し続けた / 離した。
   case holdBegan(atMilliseconds: Double)
   case holdEnded(atMilliseconds: Double)
@@ -33,7 +31,6 @@ enum HotkeyDecision {
   /// 飲むが何も起こさない（キーリピート）。
   case consume
   case toggle
-  case palette
   case escape
 }
 
@@ -71,8 +68,6 @@ final class HotkeyMonitor {
 
   /// トグルのキー。MainActor 上で更新でき、tap の再登録は不要。
   var toggleChord: KeyChord = .commandShiftSpace
-  /// パレットのキー。同上。
-  var paletteChord: KeyChord = .controlP
   /// 押している間だけ録音するショートカット。nil は使わない。開始前の判定待ちは変更で捨て、開始済みの回は元のキーで離せる。
   var hold: HoldShortcut? {
     didSet { if hold != oldValue, !holdGesture.isHolding { holdGesture.interrupt() } }
@@ -101,8 +96,6 @@ final class HotkeyMonitor {
   var onEvent: ((HotkeyEvent) -> Void)?
   /// esc を飲むかどうか。HUD 表示中だけ true。
   var wantsEscape: () -> Bool = { false }
-  /// パレットキーを飲むかどうか。録音中だけ true（HUD 非表示時は素通し。指示書）。
-  var wantsPalette: () -> Bool = { false }
 
   var isSuspended: () -> Bool = { false }
   /// tap 無効化時にコールバック外で非同期検証し、再有効化してよいか返す。未設定なら許可。
@@ -179,7 +172,6 @@ final class HotkeyMonitor {
     mouseMonitors = [global, local].compactMap { $0 }
     voxLog(
       "hotkey toggle=\(toggleChord) key_code=\(toggleChord.keyCode) "
-        + "palette=\(paletteChord) palette_key_code=\(paletteChord.keyCode) "
         + "hold=\(hold?.spec ?? "-")")
   }
 
@@ -241,9 +233,6 @@ final class HotkeyMonitor {
     case .toggle:
       voxLog("hotkey toggle_pressed at_ms=\(now)")
       hotkeyEvent = .toggle(atMilliseconds: now)
-    case .palette:
-      voxLog("hotkey palette_pressed at_ms=\(now)")
-      hotkeyEvent = .palette(atMilliseconds: now)
     case .escape:
       hotkeyEvent = .escape(atMilliseconds: now)
     }
@@ -328,8 +317,7 @@ final class HotkeyMonitor {
       Self.decide(
         keyCode: keyCode, flags: flags,
         isAutorepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
-        toggle: self.toggleChord, palette: self.paletteChord, wantsPalette: self.wantsPalette(),
-        wantsEscape: self.wantsEscape())
+        toggle: self.toggleChord, wantsEscape: self.wantsEscape())
     }
     let decision = check(event.flags)
     guard decision == .pass, keyCode == Self.escapeKeyCode, holdOwnsRecording(),
@@ -509,13 +497,10 @@ final class HotkeyMonitor {
   /// キーリピートは飲むだけで出来事にしない。長押しで開始直後の確定に入らないため（A-4）。
   static func decide(
     keyCode: Int64, flags: CGEventFlags, isAutorepeat: Bool,
-    toggle: KeyChord, palette: KeyChord, wantsPalette: Bool, wantsEscape: Bool
+    toggle: KeyChord, wantsEscape: Bool
   ) -> HotkeyDecision {
     if toggle.matches(keyCode: keyCode, flags: flags) {
       return isAutorepeat ? .consume : .toggle
-    }
-    if palette.matches(keyCode: keyCode, flags: flags), wantsPalette {
-      return isAutorepeat ? .consume : .palette
     }
     if keyCode == Self.escapeKeyCode, !flags.contains(.maskCommand), !flags.contains(.maskShift),
       !flags.contains(.maskControl), !flags.contains(.maskAlternate), wantsEscape {
@@ -530,19 +515,11 @@ final class HotkeyMonitor {
 enum VoxConfig {
   /// Opt-in metadata diagnostics. Never retains audio samples or recognized text.
   @MainActor static var audioDiagnosticsEnabled = false
-  /// Finder launch must not treat its incidental cwd (often `/`) as a repository.
-  nonisolated(unsafe) static var allowCurrentDirectoryFallback = true
   nonisolated(unsafe) static var toggleChord: KeyChord = .commandShiftSpace
-  /// M3 コマンドパレットのキー (--palette-key)。
-  nonisolated(unsafe) static var paletteChord: KeyChord = .controlP
-  /// パレットの検索対象が特定できないときのフォールバック先 (--repo、複数指定可)。
-  nonisolated(unsafe) static var fallbackRepositories: [String] = []
   /// 確定テキストの全文を stderr に出す。発話内容は私的なので既定はオフ (--log-text で有効)。
   nonisolated(unsafe) static var logFinalText = false
   /// R18 フィラー除去 (--no-filler-removal で無効)。
   nonisolated(unsafe) static var fillerRemovalEnabled = true
-  /// T13 `@` の打鍵でパレットを開く (--no-sigil-trigger で無効。⌃P だけになる)。
-  nonisolated(unsafe) static var sigilTriggerEnabled = true
   /// R14 のテキスト入力の割り込み (--no-edit-mode で無効)。
   /// 無効にすると HUD を key window にしないので、キーは前面アプリに流れる（M1 の挙動）。
   nonisolated(unsafe) static var textEntryEnabled = true

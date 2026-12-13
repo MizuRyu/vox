@@ -66,8 +66,7 @@ func recordingSessionSnapshot() throws {
     store: store, defaults: .standard, configuration: .standard)
   let hud = HudPanel()
   let coordinator = SettingsCoordinator(
-    controller: settings, hud: hud, hotkeys: HotkeyMonitor(),
-    palette: PaletteCoordinator(hud: hud, indexes: ResidentIndexStore(), showsPanels: false))
+    controller: settings, hud: hud, hotkeys: HotkeyMonitor())
 
   let recording = RecordingSession(
     toggleOnMilliseconds: 1_000, settings: coordinator,

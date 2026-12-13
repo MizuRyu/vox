@@ -41,7 +41,7 @@ public enum PrivateFileIO {
     try writeFile(data, to: file, replacing: false)
   }
 
-  /// 全文の置き換え。追記ではなく毎回書き直す小さな私的ファイル（folders.json）向け。
+  /// 全文の置き換え。追記ではなく録音に付随するJSONのような小さな私的ファイル向け。
   public static func write(_ data: Data, to file: URL) throws {
     try writeFile(data, to: file, replacing: true)
   }

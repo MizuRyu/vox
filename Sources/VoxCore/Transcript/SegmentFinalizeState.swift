@@ -1,8 +1,8 @@
-// A-1。パレットを開いたときの締め（`finalize(through:)`）が終わったかどうか。
+// A-1。無音の区切りの締め（`finalize(through:)`）が終わったかどうか。
 // 締めは上限つきで待つだけで取り消さないので、待つのをやめた回もまだ走っている。
 // 同じ analyzer に確定の finalize を重ねないため、確定の前にここを見てもう一度待つ。
 
-/// 走っている締めの数。開き直しで 2 つ重なることがあるので真偽値では足りない。
+/// 走っている締めの数。待機の上限を過ぎると 2 つ重なることがあるので真偽値では足りない。
 public struct SegmentFinalizeState: Equatable, Sendable {
   private var pending = 0
 

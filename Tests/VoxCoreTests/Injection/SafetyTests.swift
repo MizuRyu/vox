@@ -182,7 +182,7 @@ struct InjectionSafetyTests {
     try privateFileTailChecks(root: root)
   }
 
-  /// T23。全文の書き直し（folders.json）も追記と同じ拒否を通り、
+  /// 録音に付随するJSONの書き直しも追記と同じ拒否を通り、
   /// **拒否した回はリンク先を切り詰めない**（O_TRUNC を検証より先に効かせない）。
   private func privateFileRewriteChecks(root: URL) throws {
     let rewriteRoot = root.appendingPathComponent("rewrite")
@@ -190,7 +190,7 @@ struct InjectionSafetyTests {
     try expectRejectsUnsafeTargets(in: rewriteRoot) {
       try PrivateFileIO.write(Data("bad".utf8), to: $0)
     }
-    let file = rewriteRoot.appendingPathComponent("folders.json")
+    let file = rewriteRoot.appendingPathComponent("recording.json")
     try PrivateFileIO.write(Data("{\"first\":1}".utf8), to: file)
     try PrivateFileIO.write(Data("{\"second\":2}".utf8), to: file)
     #expect(

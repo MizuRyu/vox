@@ -31,10 +31,6 @@ public struct SettingsView: View {
               "録音の開始と確定", detail: "押すたびに録音の開始と確定を切り替えます。",
               value: $model.toggleKey, override: model.overrides.toggle)
             Divider()
-            shortcutRow(
-              "ファイル検索", detail: "録音中にファイルのパスを本文に入れます。",
-              value: $model.paletteKey, override: model.overrides.palette)
-            Divider()
             holdKeyRow
           }
           .padding(10)
@@ -162,7 +158,7 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
           Text("キー表示をクリックして、新しい組み合わせを押します。")
           Text("録音中の変更は次の録音から反映されます。Escで取り消せます。")
-          if model.overrides.toggle != nil || model.overrides.palette != nil {
+          if model.overrides.toggle != nil {
             Text("起動引数で指定したキーは、その起動中は変更できません。")
           }
         }
@@ -436,7 +432,7 @@ private struct DictionaryCell: View {
   }
 }
 
-/// 録音・ファイル検索は組み合わせだけ、押している間だけ録音は修飾キー単独も受け付ける（ADR-039）。
+/// 録音の開始と確定は組み合わせだけ、押している間だけ録音は修飾キー単独も受け付ける（ADR-039）。
 private enum ShortcutKind {
   case press
   case hold

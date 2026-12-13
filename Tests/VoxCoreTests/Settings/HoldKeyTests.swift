@@ -132,13 +132,13 @@ struct HoldKeyTests {
     }
   }
 
-  @Test("a hold chord cannot reuse the recording or file search key")
+  @Test("a hold chord cannot reuse the recording key")
   func holdChordMustBeUnique() {
     #expect(throws: HotkeySettingsError.self) {
       _ = try HotkeySettings(holdKey: "cmd+shift+space").resolved(defaults: .standard)
     }
     #expect(throws: HotkeySettingsError.self) {
-      _ = try HotkeySettings(toggleKey: "ctrl+k", holdKey: "ctrl+p").resolved(defaults: .standard)
+      _ = try HotkeySettings(toggleKey: "ctrl+k", holdKey: "ctrl+k").resolved(defaults: .standard)
     }
   }
 

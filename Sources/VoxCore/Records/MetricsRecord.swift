@@ -1,17 +1,13 @@
-// 軸 A（発話終了 → 挿入完了）の計測 1 行。schema_version 7。
-// 土台は指示書 T8 の表で、M2 で 4 フィールド（target_activate_ms / filler_removed_count /
-// typed_chars / modifier_wait_ms）、M3 で 3 フィールド（palette_opened_count /
-// palette_open_ms / palette_target_source）、T19 で 2 フィールド（pasted_chars /
-// readback_chars）、ADR-020 で pause_commit_count、ADR-032 で speech_model を足した。**合計 25 キー。欠損は null で必ず出す**。
+// 軸 A（発話終了 → 挿入完了）の計測 1 行。schema_version 8。欠損は null で必ず出す。
 //
 // 収集側（MetricsSession）は AppKit と時刻に触るので Vox に置き、直列化だけここに置く。
 
 import Foundation
 
 public struct MetricsRecord: Encodable, Sendable {
-  public static let schemaVersion = 7
+  public static let schemaVersion = 8
   /// 契約の検証用。CodingKeys の数と一致する。
-  public static let keyCount = 25
+  public static let keyCount = 22
 
   public let toggleOnMilliseconds: Double?
   public let analyzerStartMilliseconds: Double?
@@ -34,13 +30,6 @@ public struct MetricsRecord: Encodable, Sendable {
   public let fillerRemovedCount: Int?
   public let typedCharacters: Int?
   public let modifierWaitMilliseconds: Double?
-  public let paletteOpenedCount: Int?
-  /// T22。パレットを開いてから閉じるまでの時間（給餌は止めないので再開の所要は無くなった）。
-  public let paletteOpenMilliseconds: Double?
-  /// 検索対象をどう決めたか。`orca` / `terminal` / `fallback`（自動解決）と
-  /// `worktree` / `recent` / `manual`（パレットで選び直した回）。特定できなければ null。
-  /// 列挙は `PaletteTargetSource`。開発手順の `error` 表とは別の列挙。
-  public let paletteTargetSource: String?
   /// T19。pasteboard に置いた確定テキストの文字数。
   public let pastedCharacters: Int?
   /// T19。受領証の直後に自分で読み返した文字数。pasted と食い違ったら欠落を疑う。
@@ -67,9 +56,6 @@ public struct MetricsRecord: Encodable, Sendable {
     fillerRemovedCount: Int?,
     typedCharacters: Int?,
     modifierWaitMilliseconds: Double?,
-    paletteOpenedCount: Int?,
-    paletteOpenMilliseconds: Double?,
-    paletteTargetSource: String?,
     pastedCharacters: Int?,
     readbackCharacters: Int?,
     pauseCommitCount: Int?, speechModel: String? = nil
@@ -92,9 +78,6 @@ public struct MetricsRecord: Encodable, Sendable {
     self.fillerRemovedCount = fillerRemovedCount
     self.typedCharacters = typedCharacters
     self.modifierWaitMilliseconds = modifierWaitMilliseconds
-    self.paletteOpenedCount = paletteOpenedCount
-    self.paletteOpenMilliseconds = paletteOpenMilliseconds
-    self.paletteTargetSource = paletteTargetSource
     self.pastedCharacters = pastedCharacters
     self.readbackCharacters = readbackCharacters
     self.pauseCommitCount = pauseCommitCount
@@ -120,9 +103,6 @@ public struct MetricsRecord: Encodable, Sendable {
     case fillerRemovedCount = "filler_removed_count"
     case typedCharacters = "typed_chars"
     case modifierWaitMilliseconds = "modifier_wait_ms"
-    case paletteOpenedCount = "palette_opened_count"
-    case paletteOpenMilliseconds = "palette_open_ms"
-    case paletteTargetSource = "palette_target_source"
     case pastedCharacters = "pasted_chars"
     case readbackCharacters = "readback_chars"
     case pauseCommitCount = "pause_commit_count"
@@ -151,9 +131,6 @@ public struct MetricsRecord: Encodable, Sendable {
     try container.encodeAlways(fillerRemovedCount, forKey: .fillerRemovedCount)
     try container.encodeAlways(typedCharacters, forKey: .typedCharacters)
     try container.encodeAlways(modifierWaitMilliseconds, forKey: .modifierWaitMilliseconds)
-    try container.encodeAlways(paletteOpenedCount, forKey: .paletteOpenedCount)
-    try container.encodeAlways(paletteOpenMilliseconds, forKey: .paletteOpenMilliseconds)
-    try container.encodeAlways(paletteTargetSource, forKey: .paletteTargetSource)
     try container.encodeAlways(pastedCharacters, forKey: .pastedCharacters)
     try container.encodeAlways(readbackCharacters, forKey: .readbackCharacters)
     try container.encodeAlways(pauseCommitCount, forKey: .pauseCommitCount)

@@ -1,7 +1,7 @@
 ---
 name: vox-debug
 description: >
-  vox の不具合を切り分ける（貼り付かない、Enter が出ない、音が途切れる、パレットの対象が違う、
+  vox の不具合を切り分ける（貼り付かない、Enter が出ない、音が途切れる、
   HUD にキーが届かない、確定が遅い）。「動かない」「おかしい」「ログ見て」で使う。診断ログ・計測・
   履歴・設定の保存先と読み方、既知の問題との突き合わせ、Issue に貼る形を扱う。修正の実装は対象外
   （原因の仮説と再現手順を出すところまで）。
@@ -21,11 +21,11 @@ description: >
 - ログは本文とパスを既定で書かない。`--log-text` で起動した回だけ `final_text` 行に本文が入る。
   スクリプトは `path=` `root=` `inserted=` `text=` の値、`final_text` の本文、マイクの機器名、絶対パス（行末まで）、
   形式の違う行を `<redacted>` にする。bundle identifier（`target_app` `frontmost=` `target=`）は残す。
-  パレットの対応表（`PaletteTargetAdapter`）が bundle identifier で引くので、切り分けに要る
+  自動 Enter のターミナル判定（`AutoEnterGate.readsBack`）と貼り付け先の確認に使う
 
 ## 手順
 
-1. 症状を分類する: 貼り付かない / Enter が出ない / 音が途切れる / パレットの対象が違う / HUD にキーが届かない / 確定が遅い。
+1. 症状を分類する: 貼り付かない / Enter が出ない / 音が途切れる / HUD にキーが届かない / 確定が遅い。
    どれでもなければ「その他」として同じ手順で進める
 2. 保存先（`~/Library/Application Support/vox/`）。読むのは下の表の範囲だけ
 
@@ -35,7 +35,7 @@ description: >
    | `metrics.jsonl` | 1 入力 1 行の計測（`swift run` の回は `benchmarks/m1/metrics.jsonl`） | `voxlog.py summary` |
    | `history.jsonl` | 確定本文の履歴 | **開かない**。`error` の列が要るなら `jq -c '{error, inserted, target_app}'` で本文を落とす |
    | `settings.json` | 設定 | `jq 'del(.microphone_input.uid)'` で UID を落として読む |
-   | `folders.json` / `dictionary.tsv` / `attachments/` | 検索フォルダ / 辞書 / 貼った画像 | パスと語が入るので中身は出さない。件数と有無だけ |
+   | `dictionary.tsv` / `attachments/` | 辞書 / 貼った画像 | パスと語が入るので中身は出さない。件数と有無だけ |
 
 3. 直近の録音を読む。スクリプトは `python3 .agents/skills/vox-debug/scripts/voxlog.py`
 
@@ -52,11 +52,9 @@ description: >
    | 貼り付かない | `errors` の `error=`、`injection_rejected`、`target_activate`、`paste_posted` / `paste_receipt`、`clipboard_restore` |
    | Enter が出ない | `auto_enter result=`、`auto_enter_modifier_state`、設定の `auto_enter_enabled` / `auto_enter_unverified` |
    | 音が途切れる | `audio_input`、`audio_input_verified`、`audio_configuration_changed`（メニューの「音声の診断を記録」をオンにした回は `audio_capture_*`） |
-   | パレットの対象が違う | `palette_target source=`（`root=` は伏せてある。`source` と計測の `palette_target_source` で判断） |
    | HUD にキーが届かない | `hud_key state=` / `since_key_ms=`、`hud_key_equivalent` |
    | モデルの準備が遅い | `haas_prepared reused=`、`assets_ms` / `vad_ms` / `worker_ms` / `total_ms`、`summary`の`prepare_ms`（録音キーから認識開始まで。保存済みの時刻差から算出） |
    | 淡色の最後が残り続ける | Haasは`segment_finalized reason=pause engine=haas`を見る。Silero終端からの無音で確定する。Appleは音量床と`pause_commit_count`を見る |
-   | 会話の用語が効かない | `speech_vocabulary status=` / `count=` / `elapsed_ms=`。意味と取得上限はvox-setupを参照。語・本文・パスは出さない |
    | フィラー・句読点が残る | 淡色は後処理前。確定後の規則と除去対象はspecs/05、除去数は`filler_removed_count`。音声・本文の比較は別途依頼を受け、履歴本文を開いて調べない |
    | 確定が遅い | `segment_finalized reason=`、`segment_finalize_timeout`、`summary` の `axis_a_ms` と `pause_commit_count` |
 

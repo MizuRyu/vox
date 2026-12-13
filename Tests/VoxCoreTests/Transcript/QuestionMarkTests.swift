@@ -70,7 +70,7 @@ struct QuestionMarkTests {
     #expect(repeated.text == "本当??すごい!!")
   }
 
-  @Test("12秒の上限とパレットで切っただけの区間に句点を補わない")
+  @Test("12秒の上限で切っただけの区間に句点を補わない")
   func incompleteBoundary() {
     let text = "台帳を更新します"
     #expect(CommittedText.clean(text, dictionary: DictionaryTable(contents: ""), fillerRemovalEnabled: true).text == text)

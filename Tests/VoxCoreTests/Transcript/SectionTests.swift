@@ -140,16 +140,6 @@ struct SectionTests {
     #expect((buffer.text == "あいう") && (buffer.length == 3) && (buffer.headEnd == 1) && (buffer.tentativeEnd == 2), "全文か境目が違う: \(buffer.text)")
   }
 
-  /// 既に `tail` があるときのパレット挿入も、その末尾（全体の末尾）に入る。
-  @Test("Palette insertion after an existing tail goes to the end")
-  func paletteInsertionAfterAnExistingTailGoesToTheEnd() throws {
-    var buffer = TranscriptBuffer(head: "ここに", tentative: "しゃべり中", tail: "X")
-    buffer.insertPalette("a.swift")
-    expect(
-      buffer, head: "ここに", tentative: "しゃべり中", tail: "X a.swift ", caret: 18)
-    #expect(buffer.text == "ここにしゃべり中X a.swift ", "並びが違う: \(buffer.text)")
-  }
-
   /// T21（T20 から反転）。淡色の内部を指した caret は全体の末尾に寄る。
   @Test("Clamp caret snaps the dim tail to the overall tail")
   func clampCaretSnapsTheDimTailToTheOverallTail() throws {
@@ -258,17 +248,6 @@ struct SectionTests {
     buffer.commitFinal("B")
     expect(buffer, head: "AあB", tentative: "", tail: "い", caret: 4)
     #expect(buffer.text == "AあBい", "並びが違う: \(buffer.text)")
-  }
-
-  /// 確定した後のパレット挿入も全体の末尾に入る（淡色が無いので `head` に入る）。
-  @Test("Palette insertion after A commit lands at the overall tail")
-  func paletteInsertionAfterACommitLandsAtTheOverallTail() throws {
-    var buffer = TranscriptBuffer(head: "ここに", tentative: "しゃべり中", tail: "メモ")
-    buffer.commitFinal("と")
-    buffer.insertPalette("a.swift")
-    expect(
-      buffer, head: "ここにとメモ a.swift ", tentative: "", tail: "", caret: 15)
-    #expect(buffer.text == "ここにとメモ a.swift ", "並びが違う: \(buffer.text)")
   }
 
   // MARK: T21 淡色は 3 区画の真ん中（打った文字はその後ろ）
@@ -493,14 +472,6 @@ struct SectionTests {
         && buffer.canEdit(range: NSRange(location: 5, length: 1))
         && buffer.canEdit(range: NSRange(location: 6, length: 0)),
       "tail の編集を拒否した")
-  }
-
-  /// パレット挿入は淡色が出ていても全体の末尾（`tail` の末尾）に入る。
-  @Test("Palette insertion goes behind the dim tail")
-  func paletteInsertionGoesBehindTheDimTail() throws {
-    var buffer = TranscriptBuffer(head: "あ", tentative: "いう", tail: "X")
-    buffer.insertPalette("a.swift")
-    #expect((buffer.text == "あいうX a.swift ") && (buffer.tail == "X a.swift "), "パレットが末尾に入っていない: \(buffer.text)")
   }
 
   /// 合流したあとに打った文字も、次の確定で動かない（合流は 1 回きりで積み上がらない）。

@@ -97,11 +97,9 @@ final class AppleSpeechRecognizer: SpeechRecognizer {
     return (transcriber, SpeechAnalyzer(modules: [transcriber]))
   }
 
-  // MARK: M3 パレット / ADR-020 無音
+  // MARK: ADR-020 無音
 
-  /// パレットを開くとき（仕様 04）と発話の後の無音（ADR-020）で、そこまでの tentative を final として締める。
-  /// T22 で供給を止めるのをやめた（パレット表示中も喋り続けられる）ので、締めるだけになった。
-  /// 締める目的は差し込む位置を固定すること。
+  /// 発話の後の無音（ADR-020）で、そこまでの tentative を final として締める。
   ///
   /// 制約は 2 つ。どちらも M0 の実測（docs/m0-results.md 追記 04:10）が根拠。
   ///   1. **給餌ループとは別のタスクから呼ぶ**。同じタスクからは自己デッドロックする（ADR-007）
@@ -111,9 +109,9 @@ final class AppleSpeechRecognizer: SpeechRecognizer {
   /// 保険として 1000ms で待つのをやめる。そのとき tentative は残したままにする
   /// （後から final が来て順序が入れ替わりうるが、ハングよりまし）。
   /// `finalize(through:)` は入力列を閉じないので、この後もそのまま給餌を続けられる。
-  func finalizeSegment(reason: SegmentFinalizeReason) async {
+  func finalizeSegment() async {
     guard let run, run.isRunning else { return }
-    // 無音とパレットの締めが重なった回。前の締めが返ってから給餌済みの位置を取る（ADR-007 / ADR-020）。
+    // 前の締めが返ってから給餌済みの位置を取る（ADR-007 / ADR-020）。
     await awaitSegmentFinalize(run)
     guard run.isRunning, self.run === run else { return }
     guard
@@ -122,7 +120,7 @@ final class AppleSpeechRecognizer: SpeechRecognizer {
     else {
       // 給餌がまだマージンに届いていない。締める区間が無いので呼ばない。
       voxLog(
-        "segment_finalize_skipped reason=\(reason.rawValue) fed_frames=\(run.fedFrameCount) "
+        "segment_finalize_skipped reason=pause fed_frames=\(run.fedFrameCount) "
           + "rate=\(run.sampleRate)")
       return
     }
@@ -134,17 +132,17 @@ final class AppleSpeechRecognizer: SpeechRecognizer {
       do {
         try await run.analyzer.finalize(through: through)
         voxLog(
-          "segment_finalized reason=\(reason.rawValue) at_ms=\(voxNowMilliseconds()) "
+          "segment_finalized reason=pause at_ms=\(voxNowMilliseconds()) "
             + "through_s=\(throughSeconds) ")
       } catch {
-        voxLog("segment_finalize_error reason=\(reason.rawValue) \(String(describing: error))")
+        voxLog("segment_finalize_error reason=pause \(String(describing: error))")
       }
       run.segmentFinalize.complete()
     }
 
     await awaitSegmentFinalize(run)
     if run.segmentFinalize.hasPending {
-      voxLog("segment_finalize_timeout reason=\(reason.rawValue) through_s=\(throughSeconds)")
+      voxLog("segment_finalize_timeout reason=pause through_s=\(throughSeconds)")
     }
   }
 

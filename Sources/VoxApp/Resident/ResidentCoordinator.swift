@@ -164,7 +164,7 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
       }
       self.refreshSetupPermissions(retryHotkeys: true)
       print(
-        "vox ready. \(VoxConfig.toggleChord)で開始 / 確定、\(VoxConfig.paletteChord)でパレット、escで破棄。"
+        "vox ready. \(VoxConfig.toggleChord)で開始 / 確定、escで破棄。"
           + "metrics=\(writer.displayPath) history=\(historyWriter.displayPath)")
       fflush(stdout)
     }

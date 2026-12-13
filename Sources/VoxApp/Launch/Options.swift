@@ -10,15 +10,14 @@ struct VoxOptions {
   var historyPath = HistoryStore.defaultPath
   var hotkeyOverrides = HotkeyOverrides()
   var settingsOnly = false
-  var fallbackRepositories: [String] = []
   /// --print-history が指定されたときの件数。
   var printHistoryLimit: Int?
 }
 
 func usage() -> String {
   """
-  usage: Vox [--metrics <path>] [--history <path>] [--toggle-key <chord>] [--palette-key <chord>]
-             [--repo <path>]... [--no-filler-removal] [--no-edit-mode] [--no-sigil-trigger]
+  usage: Vox [--metrics <path>] [--history <path>] [--toggle-key <chord>]
+             [--no-filler-removal] [--no-edit-mode]
          Vox --print-history [n] [--history <path>]
          Vox --settings
 
@@ -29,14 +28,11 @@ func usage() -> String {
     --log-text            確定テキストの全文を stderr に出す（既定オフ。発話内容が残るので注意）
     --no-filler-removal   フィラー除去（R18）を止める
     --no-edit-mode        HUD へのテキスト入力（R14）を止める。HUD を key window にしない
-    --no-sigil-trigger    `@` の打鍵でパレットを開くのを止める（パレットは --palette-key だけになる）
     --toggle-key <chord>  録音の開始 / 確定のキー（既定 cmd+shift+space）
                           例: ctrl+k, opt+space, cmd+shift+space
                           修飾キー: cmd, shift, ctrl, opt。キー名: a-z, 0-9, space, tab, return, f1-f12, 記号
-    --palette-key <chord> コマンドパレットのキー（既定 ctrl+p）。録音中のみ有効
-    --repo <path>         パレットの検索対象が特定できないときのフォールバック（複数指定可）
 
-  トグルキーで録音の開始 / 確定して挿入、パレットキーでファイルパレット、esc で破棄。終了は Ctrl-C。
+  トグルキーで録音の開始 / 確定して挿入、esc で破棄。終了は Ctrl-C。
   """
 }
 
@@ -64,7 +60,6 @@ private func applyFlag(_ argument: String, to options: inout VoxOptions) -> Bool
   case "--log-text": VoxConfig.logFinalText = true
   case "--no-filler-removal": VoxConfig.fillerRemovalEnabled = false
   case "--no-edit-mode": VoxConfig.textEntryEnabled = false
-  case "--no-sigil-trigger": VoxConfig.sigilTriggerEnabled = false
   case "--help", "-h":
     print(usage())
     exit(0)
@@ -94,10 +89,6 @@ private func applyValuedOption(
   case "--toggle-key":
     guard let chord = validatedChord(value) else { return nil }
     options.hotkeyOverrides.toggle = chord
-  case "--palette-key":
-    guard let chord = validatedChord(value) else { return nil }
-    options.hotkeyOverrides.palette = chord
-  case "--repo": options.fallbackRepositories.append(value)
   default: return nil
   }
   return 2

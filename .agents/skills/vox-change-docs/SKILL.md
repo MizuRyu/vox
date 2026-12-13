@@ -31,7 +31,6 @@ description: >
 | 01-requirements | 要件、二段構成の目的（書き換えを消す）、非目標 |
 | 02-speech-engines | 採用モデル、比較候補、却下したもの |
 | 03-architecture | プロセス構成、キー体系、テキスト契約、テキスト挿入、実装上の落とし穴 |
-| 04-command-palette | パレット、sigil、対象フォルダの解決（Orca / Terminal / worktree 候補） |
 | 05-text-postprocessing | フィラー除去、辞書、訂正 |
 | 06-permissions-and-risks | 権限、データの扱い、リスク |
 | 07-project-structure | ディレクトリ構成、責務の線、ファイルの置き場 |
@@ -47,7 +46,7 @@ description: >
 
 ### 2. docs/usage.md（利用者に見える挙動が変わったら）
 
-起動・権限・録音と貼り付け・ショートカット・ファイル検索・設定・データ保存と制約、の各節に反映する。
+起動・権限・録音と貼り付け・ショートカット・設定・データ保存と制約、の各節に反映する。
 既定値の変更はここと README の両方に書く。
 
 ### 3. vox-setup スキル（設定項目・ショートカット・保存先を変えたら）
@@ -73,7 +72,7 @@ description: >
 ```
 
 - TC-ID は永続識別子（変更・再利用しない）。既存カテゴリ: SETUP / REC / PASTE / ENTER /
-  PAL / SET / RES / EXT / DIST。新領域は新プレフィックスを起こす
+  ATT / SET / RES / EXT / DIST。新領域は新プレフィックスを起こす
 - 自動テスト化済みの項目は「自動化済み: <テスト名>」と注記して手動対象から外す
 - **バグ修正は「再発したら気づける TC」を必ず1つ追加する**
 
@@ -82,7 +81,7 @@ description: >
 同期漏れの機械チェック（新しいフィールド名やキー名で）:
 
 ```sh
-rg -l "<新フィールド名>" Sources/VoxSettingsSupport docs/usage.md .agents/skills/vox-setup/SKILL.md
+rg -l "<新フィールド名>" Sources/VoxCore/Settings docs/usage.md .agents/skills/vox-setup/SKILL.md
 # → 3 か所すべてに現れること
 ```
 

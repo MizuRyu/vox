@@ -6,7 +6,6 @@ import VoxCore
 @MainActor
 public final class SettingsModel: ObservableObject {
   @Published public var toggleKey = ""
-  @Published public var paletteKey = ""
   /// 押している間だけ録音するキー。空文字は使わない。
   @Published public var holdKey = ""
   @Published public var autoEnterEnabled = false
@@ -188,7 +187,6 @@ public final class SettingsModel: ObservableObject {
         """
     }
     toggleKey = original.toggleKey ?? defaults.toggle.spec
-    paletteKey = original.paletteKey ?? defaults.palette.spec
     holdKey = original.holdKey ?? ""
     autoEnterEnabled = original.autoEnterEnabled
     autoEnterUnverified = original.autoEnterUnverified
@@ -203,7 +201,6 @@ public final class SettingsModel: ObservableObject {
 
   public func resetDraft() {
     toggleKey = defaults.toggle.spec
-    paletteKey = defaults.palette.spec
     holdKey = ""
     autoEnterEnabled = false
     autoEnterUnverified = false
@@ -225,7 +222,6 @@ public final class SettingsModel: ObservableObject {
       guard try store.contents() == loadedData else { throw HotkeySettingsError.changedOnDisk }
       var settings = HotkeySettings(
         toggleKey: resetting && toggleKey == defaults.toggle.spec ? nil : toggleKey,
-        paletteKey: resetting && paletteKey == defaults.palette.spec ? nil : paletteKey,
         holdKey: holdKey.isEmpty ? nil : holdKey,
         autoEnterEnabled: autoEnterEnabled,
         autoEnterUnverified: autoEnterUnverified,
@@ -235,7 +231,6 @@ public final class SettingsModel: ObservableObject {
         keepTextOnClipboard: keepTextOnClipboard, rememberHudPosition: rememberHudPosition)
       // A CLI override is not editable here and must never become a persisted preference.
       if overrides.toggle != nil { settings.toggleKey = original.toggleKey }
-      if overrides.palette != nil { settings.paletteKey = original.paletteKey }
       // Preferences must also work on the next launch without temporary CLI overrides.
       _ = try settings.resolved(defaults: defaults)
       _ = try settings.resolved(defaults: defaults, overrides: overrides)

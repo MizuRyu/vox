@@ -1,7 +1,7 @@
 # AGENTS.md
 
 vox — macOS 専用の日本語音声入力 HUD（Swift 6.2 / SwiftPM、macOS 26+ / Apple Silicon）。
-Haas Q4（既定）、Cohere Transcribe 2.0の2B Q4・Nano Q4、または Apple `SpeechTranscriber` でローカル認識し、HUD で手入力・ファイルパス挿入を混ぜ、確定時に元のアプリへ貼り付ける。
+Haas Q4（既定）、Cohere Transcribe 2.0の2B Q4・Nano Q4、または Apple `SpeechTranscriber` でローカル認識し、HUD で編集や画像添付を行い、確定時に元のアプリへ貼り付ける。
 
 ## 仕様とガイドライン
 
@@ -22,10 +22,9 @@ Haas Q4（既定）、Cohere Transcribe 2.0の2B Q4・Nano Q4、または Apple 
 
 1. 録音キー（`HotkeyMonitor`、CGEventTap）→ 前面アプリを固定し、`SpeechLane` が選んだ `SpeechRecognizer` を起動。Apple の results Task は analyzer.start より先に立てる
 2. 認識結果は `TranscriptBuffer`（VoxCore）の3区画（淡色の前 / 未確定 / 淡色の後）に入り、`HudPanel` が表示する。新しい音声はカーソル位置に入り、認識途中は挿入位置を保つ（ADR-033）
-3. `⌃P` / `@` で `PalettePanel` が開く。対象は `PaletteTargetResolver`（Orca → `orca worktree ps`、Terminal.app → tty → cwd → git root、それ以外 → `--repo`）。索引は `FileIndexer` → `FileIndex`（VoxCore）
-4. 録音キー再押下で確定。`FillerPass` が規則でフィラーを落とし、`Injector` が入力先を再確認（`InjectionSafety`）してから ⌘V で貼り付け、任意で `AutoEnter`
-5. 履歴は `HistoryRecord`、計測は `MetricsRecord` として JSONL に書く。設定は `HotkeySettings` を `SettingsStore` が読み書きする
-6. 常駐は `StatusItemController`（メニューバー）と `AppControlsWindow`（初回セットアップと権限チェックリスト）。接続点は `App.swift` の `VoxController`
+3. 録音キー再押下で確定。`FillerPass` が規則でフィラーを落とし、`Injector` が入力先を再確認（`InjectionSafety`）してから ⌘V で貼り付け、任意で `AutoEnter`
+4. 履歴は `HistoryRecord`、計測は `MetricsRecord` として JSONL に書く。設定は `HotkeySettings` を `SettingsStore` が読み書きする
+5. 常駐は `StatusItemController`（メニューバー）と `AppControlsWindow`（初回セットアップと権限チェックリスト）。接続点は `App.swift` の `VoxController`
 
 ## コマンド
 

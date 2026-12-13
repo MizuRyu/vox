@@ -54,13 +54,6 @@ private final class RecognitionRun {
   init(recognizer: any SpeechRecognizer) { self.recognizer = recognizer }
 }
 
-/// 締めを頼んだ側。診断ログの `reason=` に出す。
-enum SegmentFinalizeReason: String {
-  case palette
-  /// ADR-020。発話の後の無音。
-  case pause
-}
-
 /// トグル ON のたびに `start()`、OFF で `finalizeText()`、破棄で `abort()`。
 /// Apple の analyzer は毎回作り直し、Haas はモデルを常駐させる。
 @MainActor
@@ -68,7 +61,7 @@ final class SpeechLane {
   static let tapBufferSize: AVAudioFrameCount = 4096
   /// finalize 後に結果ループが残りを処理し終えるのを待つ上限。
   static let resultDrainMilliseconds = 500
-  /// M3。パレットを開くときの締めを待つ上限。超えたら待つのをやめて供給だけ止める。
+  /// 無音での区切りを待つ上限。
   static let segmentFinalizeTimeoutMilliseconds = 1_000.0
 
   let levels = AudioLevelTracker()
@@ -144,7 +137,7 @@ final class SpeechLane {
   func start(
     speechEngine: SpeechEngine = .haas,
     voiceProcessingEnabled: Bool = false, microphoneInput: MicrophoneInput = .automatic,
-    recordingWriter: RecordingWriter? = nil, keywords: String = "", vocabularyTask: Task<String, Never>? = nil
+    recordingWriter: RecordingWriter? = nil
   ) async throws -> Double {
     await standbyTask?.value
     try Task.checkCancellation()
@@ -153,8 +146,6 @@ final class SpeechLane {
     finalTimings = []
     let recognizer: any SpeechRecognizer
     if let local = try await localRecognizer(for: speechEngine) {
-      local.keywords = speechEngine.workerKeywords(keywords, isFinal: true) ?? ""
-      local.vocabularyTask = speechEngine == .haas ? vocabularyTask : nil
       recognizer = local
     } else {
       recognizer = AppleSpeechRecognizer()
@@ -381,9 +372,9 @@ final class SpeechLane {
     }
   }
 
-  func finalizeSegment(reason: SegmentFinalizeReason) async {
+  func finalizeSegment() async {
     guard let run, run.isRunning else { return }
-    await run.recognizer.finalizeSegment(reason: reason)
+    await run.recognizer.finalizeSegment()
   }
 
   /// 戻り値は `finalized_ms` と確定テキスト。

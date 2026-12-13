@@ -1,8 +1,8 @@
-// M3。パレットを開く前に tentative を締めるときの `analyzer.finalize(through:)` の位置。
+// ADR-020。無音の区切りで tentative を締めるときの `analyzer.finalize(through:)` の位置。
 //
 // `through: nil` は「入力の終端まで確定」を意味し、入力が終わるまで返らない
 // （M0 E7 で実測。給餌ループ内で nil を呼ぶと結果を出したあと 600s 超ハングした。
-// docs/m0-results.md 追記 04:10 の表）。パレット中は給餌を止めていて入力は終わらないので、
+// docs/m0-results.md 追記 04:10 の表）。録音中は入力が終わらないので、
 // **給餌済みの位置を明示する**。Sources/VoxM0/main.swift の定期 finalize と同じ形。
 //
 // 「まだ送っていない位置を指定しない」ことがこの計算の目的なので、

@@ -129,7 +129,6 @@ struct HudView: View {
             hint("esc", "中止")
           } else {
             hint(model.toggleShortcutLabel, "確定して貼り付け")
-            if VoxConfig.sigilTriggerEnabled { hint("@", "ファイル") }
             hint("esc", "破棄")
           }
         }
@@ -277,7 +276,7 @@ final class HudPanel {
     resize()
   }
 
-  /// M3。パレットを閉じたあとに key を取り直す（パレットが key を持っていった）。
+  /// 設定を閉じたあとに key を取り直す。
   func makeKeyAgain() {
     guard VoxConfig.textEntryEnabled, panel.isVisible else { return }
     panel.orderFrontRegardless()

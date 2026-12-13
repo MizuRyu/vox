@@ -23,12 +23,10 @@ public struct HandsFreePolicy: Equatable, Sendable {
 
   /// `listeningSince` はマイクが実際に聞き始めた時刻（準備やマイクの許可待ちを数えない）。
   /// `hadInput` はこの録音で一度でも本文が入った・変換中だったか（消した後もやめないため）。
-  /// `paletteBusy` はパレットが開いているか、選んだパスをまだ差し込み終えていないか。
   public func action(
     lastSpeechMilliseconds: Double?, listeningSince: Double, now: Double, hasText: Bool,
-    hadInput: Bool, paletteBusy: Bool, finalizePendingSince: Double? = nil
+    hadInput: Bool, finalizePendingSince: Double? = nil
   ) -> Action {
-    guard !paletteBusy else { return .keep }
     let spoke = lastSpeechMilliseconds.map { $0 >= listeningSince } ?? false
     if !spoke {
       guard let limit = cancelIfNoSpeechMilliseconds, !hasText, !hadInput,

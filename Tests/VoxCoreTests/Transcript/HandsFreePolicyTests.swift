@@ -10,11 +10,11 @@ struct HandsFreePolicyTests {
 
   private func action(
     _ policy: HandsFreePolicy? = nil, speech: Double?, now: Double, started: Double = 1_000,
-    text: Bool = true, hadInput: Bool = false, palette: Bool = false, pendingSince: Double? = nil
+    text: Bool = true, hadInput: Bool = false, pendingSince: Double? = nil
   ) -> HandsFreePolicy.Action {
     (policy ?? self.policy).action(
       lastSpeechMilliseconds: speech, listeningSince: started, now: now, hasText: text,
-      hadInput: hadInput, paletteBusy: palette, finalizePendingSince: pendingSince)
+      hadInput: hadInput, finalizePendingSince: pendingSince)
   }
 
   @Test("話し終えて指定の時間黙ったら確定する")
@@ -31,13 +31,6 @@ struct HandsFreePolicyTests {
   @Test("本文が空なら確定しない")
   func emptyTextDoesNotFinish() {
     #expect(action(speech: 2_000, now: 5_000, text: false) == .keep, "空のまま確定した")
-  }
-
-  @Test("パレットを開いている間は確定もやめもしない")
-  func paletteOpenHolds() {
-    #expect(action(speech: 2_000, now: 5_000, palette: true) == .keep, "パレット表示中に確定した")
-    #expect(
-      action(speech: nil, now: 60_000, text: false, palette: true) == .keep, "パレット表示中にやめた")
   }
 
   @Test("区切りの締めが走っている間は待つが、1,000 ms を過ぎたら確定に進む")

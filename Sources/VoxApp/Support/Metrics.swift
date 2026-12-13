@@ -1,5 +1,5 @@
 // 軸 A（発話終了 → 挿入完了）の計測。1 入力 = 1 行の収集側。
-// 直列化とスキーマ（schema_version 7 / 25 キー）は VoxCore.MetricsRecord が持つ。
+// 直列化とスキーマ（schema_version 8 / 22 キー）は VoxCore.MetricsRecord が持つ。
 
 import Foundation
 import OSLog
@@ -38,13 +38,6 @@ struct MetricsSession {
   var readbackCharacters: Int?
   /// 合成 Cmd+V の前に修飾キーの解放を待った時間。待たなければ 0。
   var modifierWaitMilliseconds = 0.0
-  /// M3。この入力でパレットを開いた回数。
-  var paletteOpenedCount = 0
-  /// T22。パレットを開いてから閉じるまでの時間。複数回開いたときは最後の 1 回。
-  var paletteOpenMilliseconds: Double?
-  /// M3。検索対象をどう決めたか。列挙は `PaletteTargetSource`（自動解決の orca / terminal /
-  /// fallback と、選び直した worktree / recent / manual）。特定できなければ nil。
-  var paletteTargetSource: String?
   /// ADR-020。発話の後の無音で区切った回数。
   var pauseCommitCount = 0
 
@@ -84,9 +77,6 @@ struct MetricsSession {
       fillerRemovedCount: fillerRemovedCount,
       typedCharacters: typedCharacters,
       modifierWaitMilliseconds: modifierWaitMilliseconds,
-      paletteOpenedCount: paletteOpenedCount,
-      paletteOpenMilliseconds: paletteOpenMilliseconds,
-      paletteTargetSource: paletteTargetSource,
       pastedCharacters: pastedCharacters,
       readbackCharacters: readbackCharacters,
       pauseCommitCount: pauseCommitCount, speechModel: speechModel

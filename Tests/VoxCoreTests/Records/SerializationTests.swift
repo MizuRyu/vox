@@ -6,15 +6,14 @@ import VoxCore
 
 @Suite("Records: JSONL の直列化")
 struct SerializationTests {
-  @Test("Metrics record always writes twenty five keys")
-  func metricsRecordAlwaysWritesTwentyFiveKeys() throws {
+  @Test("Metrics record always writes twenty two keys")
+  func metricsRecordAlwaysWritesTwentyTwoKeys() throws {
     let object = try encodeToObject(sampleMetrics())
-    #expect(object.count == 25, "計測 JSONL のキー数が 25 でない: \(object.count)")
+    #expect(object.count == 22, "計測 JSONL のキー数が 22 でない: \(object.count)")
     #expect(MetricsRecord.CodingKeys.allCases.count == MetricsRecord.keyCount, "CodingKeys と keyCount が食い違う")
-    #expect(object["schema_version"] as? Int == 7, "schema_version が 7 でない")
+    #expect(object["schema_version"] as? Int == 8, "schema_version が 8 でない")
     for key in [
       "target_activate_ms", "filler_removed_count", "typed_chars", "modifier_wait_ms",
-      "palette_opened_count", "palette_open_ms", "palette_target_source",
       "pasted_chars", "readback_chars", "pause_commit_count"
     ] {
       #expect(object[key] != nil, "\(key) が無い")
@@ -25,10 +24,9 @@ struct SerializationTests {
   @Test("Metrics record writes null for missing values")
   func metricsRecordWritesNullForMissingValues() throws {
     let object = try encodeToObject(sampleMetrics())
-    #expect(object.count == 25, "欠損時にキーが落ちた")
+    #expect(object.count == 22, "欠損時にキーが落ちた")
     #expect(
       object["axis_a_ms"] is NSNull && object["error"] is NSNull
-        && object["palette_open_ms"] is NSNull && object["palette_target_source"] is NSNull
         && object["pasted_chars"] is NSNull && object["readback_chars"] is NSNull,
       "欠損値が null になっていない")
   }
@@ -45,16 +43,6 @@ struct SerializationTests {
   func metricsRecordCarriesPauseCommitCount() throws {
     let object = try encodeToObject(sampleMetrics(pauseCommitCount: 3))
     #expect(object["pause_commit_count"] as? Int == 3, "pause_commit_count が出ていない")
-  }
-
-  /// T22。パレットを開いてから閉じるまでの時間。`palette_resume_ms` を置き換えた。
-  @Test("Metrics record carries palette open duration")
-  func metricsRecordCarriesPaletteOpenDuration() throws {
-    let object = try encodeToObject(
-      sampleMetrics(
-        paletteOpenedCount: 1, paletteOpenMilliseconds: 4820, paletteTargetSource: "orca"))
-    #expect(object["palette_open_ms"] as? Double == 4820, "palette_open_ms が出ていない")
-    #expect(object["palette_resume_ms"] == nil, "廃止した palette_resume_ms が残っている")
   }
 
   /// T15。発話開始の検出が結果より遅れた回の初出遅延は無効なので null にする。

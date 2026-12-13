@@ -239,25 +239,6 @@ struct CaretTests {
     expect(buffer, head: "テスト", tentative: "です", caret: 5)
   }
 
-  /// T21。パレット挿入の既定は全体の末尾（`tail` の末尾）。caret はパスの直後。
-  @Test("Palette insertion lands at the overall tail")
-  func paletteInsertionLandsAtTheOverallTail() throws {
-    var buffer = TranscriptBuffer(head: "ここに", tentative: "しゃべり中", caret: 3)
-    buffer.insertPalette("Sources/Vox/App.swift")
-    expect(
-      buffer, head: "ここに", tentative: "しゃべり中", tail: " Sources/Vox/App.swift ",
-      caret: 31)
-    #expect(buffer.text == "ここにしゃべり中 Sources/Vox/App.swift ", "並びが違う: \(buffer.text)")
-  }
-
-  /// T17。`@` を `head` の途中で打った場合だけ、その位置に入る。
-  @Test("Palette insertion at A head location lands there")
-  func paletteInsertionAtAHeadLocationLandsThere() throws {
-    var buffer = TranscriptBuffer(head: "ここに", tentative: "しゃべり中", caret: 1)
-    buffer.insertPalette("a.swift", at: 1)
-    expect(buffer, head: "こ a.swift こに", tentative: "しゃべり中", caret: 10)
-  }
-
   @Test("Buffer text is head then tentative")
   func bufferTextIsHeadThenTentative() throws {
     let buffer = TranscriptBuffer(head: "あ", tentative: "い", caret: 1)

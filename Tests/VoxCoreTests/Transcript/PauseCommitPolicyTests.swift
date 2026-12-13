@@ -49,13 +49,4 @@ struct PauseCommitPolicyTests {
     #expect(!fires(&policy, speech: 1_000, now: 1_700, text: false), "未確定が空なのに区切った")
     #expect(fires(&policy, speech: 1_000, now: 1_766), "本文が入った後の判定で区切らない")
   }
-
-  @Test("パレットで締めた後も同じ扱いになる")
-  func markCommittedCountsAsACommit() {
-    var policy = PauseCommitPolicy()
-    policy.markCommitted(at: 1_200)
-    #expect(!fires(&policy, speech: 1_000, now: 5_000), "パレットで締めた発話をもう一度区切った")
-    #expect(!fires(&policy, speech: 1_300, now: 2_600), "パレットで締めてから 1,400 ms で区切った")
-    #expect(fires(&policy, speech: 1_300, now: 2_700), "パレットで締めた後の発話を区切らない")
-  }
 }

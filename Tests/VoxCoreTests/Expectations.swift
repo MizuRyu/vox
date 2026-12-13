@@ -48,22 +48,10 @@ func expectRejectsUnsafeTargets(
     "unsafe targets were not modified", sourceLocation: sourceLocation)
 }
 
-/// fuzzy の順位は「どちらが上か」でしか意味を持たないので、点そのものではなく順位を検証する。
-func expectRanksHigher(query: String, better: String, worse: String) throws {
-  let betterMatch = try #require(
-    FuzzyMatch.match(query: query, path: better), "\(query) が \(better) に一致しない")
-  let worseMatch = try #require(
-    FuzzyMatch.match(query: query, path: worse), "\(query) が \(worse) に一致しない")
-  #expect(
-    betterMatch.score > worseMatch.score,
-    "\(query): \(better)=\(betterMatch.score) が \(worse)=\(worseMatch.score) を上回らない")
-}
-
-/// 1 回分の計測。既定は「貼り付けもパレットも起きなかった回」で、
+/// 1 回分の計測。既定は「貼り付けがなかった回」で、
 /// 検査は自分が主張するフィールドだけ渡す。
 func sampleMetrics(
-  firstTokenMilliseconds: Double? = nil, paletteOpenedCount: Int = 0,
-  paletteOpenMilliseconds: Double? = nil, paletteTargetSource: String? = nil,
+  firstTokenMilliseconds: Double? = nil,
   pastedCharacters: Int? = nil, readbackCharacters: Int? = nil, pauseCommitCount: Int = 0
 ) -> MetricsRecord {
   MetricsRecord(
@@ -72,8 +60,7 @@ func sampleMetrics(
     pastePostedMilliseconds: nil, pasteReceivedMilliseconds: nil, axisAMilliseconds: nil,
     firstTokenMilliseconds: firstTokenMilliseconds, finalTextLength: 0, targetApp: nil, error: nil,
     targetActivateMilliseconds: nil, fillerRemovedCount: 0, typedCharacters: 0,
-    modifierWaitMilliseconds: 0, paletteOpenedCount: paletteOpenedCount,
-    paletteOpenMilliseconds: paletteOpenMilliseconds, paletteTargetSource: paletteTargetSource,
+    modifierWaitMilliseconds: 0,
     pastedCharacters: pastedCharacters, readbackCharacters: readbackCharacters,
     pauseCommitCount: pauseCommitCount)
 }
@@ -100,21 +87,6 @@ func expect(
 ) {
   #expect(result.text == text, "text", sourceLocation: sourceLocation)
   #expect(result.caret == caret, "caret", sourceLocation: sourceLocation)
-}
-
-func expect(
-  _ decision: SigilTriggerDecision, _ expected: SigilTriggerDecision,
-  sourceLocation: SourceLocation = #_sourceLocation
-) {
-  #expect(decision == expected, "判定", sourceLocation: sourceLocation)
-}
-
-func expect(
-  _ plan: PaletteInsertionPlan, text: String, caret: Int,
-  sourceLocation: SourceLocation = #_sourceLocation
-) {
-  #expect(plan.text == text, "text", sourceLocation: sourceLocation)
-  #expect(plan.caret == caret, "caret", sourceLocation: sourceLocation)
 }
 
 func expect(

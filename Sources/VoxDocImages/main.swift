@@ -47,13 +47,13 @@ func render() throws {
   settings.refreshDictionary()
   let settingsView = SettingsView(model: settings)
     .background(Color(nsColor: .windowBackgroundColor))
-  let settingsHeight: CGFloat = 1020 // Show the scrollable settings form including its save controls.
+  let settingsHeight: CGFloat = 1580 // Show the scrollable settings form including its save controls.
   try save(settingsView, size: CGSize(width: 548, height: settingsHeight), to: output.appendingPathComponent("settings.png"))
 
   let model = HudModel()
   model.head = "次の変更では設定画面を整理します。"
   model.applyTentative("使いやすいショートカットで")
-  model.tail = " Sources/App.swift"
+  model.tail = "設定できます。"
   let hud = VStack(alignment: .leading, spacing: 12) {
     HStack(spacing: 10) {
       Circle().fill(.red).frame(width: 7, height: 7)
@@ -65,8 +65,7 @@ func render() throws {
     }
     TranscriptEditor(model: model).frame(height: 42)
     HStack(spacing: 16) {
-      Text("⌘⌥Space  確定").font(.system(size: 10, design: .monospaced))
-      Text("⌃P  ファイル").font(.system(size: 10, design: .monospaced))
+      Text("⌘⌥Space  確定して貼り付け").font(.system(size: 10, design: .monospaced))
       Text("esc  破棄").font(.system(size: 10, design: .monospaced))
     }.foregroundStyle(.secondary)
   }

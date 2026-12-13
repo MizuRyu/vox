@@ -1,7 +1,7 @@
 /// Window presentation decisions kept independent of AppKit and audio resources.
 public struct SettingsPresentationState: Sendable {
   public enum Phase: Sendable { case idle, starting, recording, finishing }
-  public enum FocusDestination: Sendable { case none, hud, palette }
+  public enum FocusDestination: Sendable { case none, hud }
   private var phase = Phase.idle
   private var pendingShow = false
 
@@ -22,9 +22,8 @@ public struct SettingsPresentationState: Sendable {
     return true
   }
 
-  public func focusAfterClosing(paletteOpen: Bool, textEntryEnabled: Bool) -> FocusDestination {
+  public func focusAfterClosing(textEntryEnabled: Bool) -> FocusDestination {
     guard phase == .starting || phase == .recording else { return .none }
-    if paletteOpen { return .palette }
     return textEntryEnabled ? .hud : .none
   }
 }

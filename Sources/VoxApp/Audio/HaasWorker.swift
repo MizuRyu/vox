@@ -3,17 +3,16 @@ import Foundation
 import VoxCore
 
 protocol HaasTranscribing: Sendable {
-  func prepare(keywords: String, cachedOnly: Bool, onProgress: @Sendable (SpeechPreparationStage) async -> Void) async throws
-  func transcribe(_ pcm: Data, windowStartFrame: Int, isFinal: Bool) async throws -> String
+  func prepare(cachedOnly: Bool, onProgress: @Sendable (SpeechPreparationStage) async -> Void) async throws
+  func transcribe(_ pcm: Data, windowStartFrame: Int) async throws -> String
   @discardableResult func shutdown() async -> Bool
   func speechEndFrame() async -> Int?
-  func setKeywords(_ keywords: String) async
   func resetSession() async
 }
 
 extension HaasTranscribing {
-  func prepare(keywords: String = "", cachedOnly: Bool = false) async throws {
-    try await prepare(keywords: keywords, cachedOnly: cachedOnly, onProgress: { _ in })
+  func prepare(cachedOnly: Bool = false) async throws {
+    try await prepare(cachedOnly: cachedOnly, onProgress: { _ in })
   }
 }
 
@@ -26,8 +25,6 @@ actor HaasWorker: HaasTranscribing {
   private let makeVAD: @Sendable (HaasAssets) throws -> HaasVAD?
   private var vad: HaasVAD?
   private var previousText = ""
-  private var previousAudio: Data?
-  private var keywords = ""
   private var process: Process?
   private var processExit: DispatchSemaphore?
   private var stoppingProcess: Process?
@@ -57,17 +54,15 @@ actor HaasWorker: HaasTranscribing {
   }
 
   func prepare(
-    keywords: String, cachedOnly: Bool = false, onProgress: @Sendable (SpeechPreparationStage) async -> Void
+    cachedOnly: Bool = false, onProgress: @Sendable (SpeechPreparationStage) async -> Void
   ) async throws {
     let started = voxNowMilliseconds()
     if process?.isRunning == true {
       resetSession()
-      self.keywords = keywords
       voxLog("haas_prepared reused=true total_ms=\(Int(voxNowMilliseconds() - started))")
       return
     }
     guard shutdown() else { throw HaasError.workerUnavailable }
-    self.keywords = keywords
     let assetsStarted = voxNowMilliseconds()
     try await prepareAssets(cachedOnly, onProgress)
     let assetsReady = voxNowMilliseconds()
@@ -114,15 +109,14 @@ actor HaasWorker: HaasTranscribing {
     }
   }
 
-  func transcribe(_ pcm: Data, windowStartFrame: Int = 0, isFinal: Bool = false) throws -> String {
+  func transcribe(_ pcm: Data, windowStartFrame: Int = 0) throws -> String {
     guard process?.isRunning == true, !pcm.isEmpty else { throw HaasError.workerUnavailable }
     let deadline = ContinuousClock.now.advanced(by: requestTimeout)
     do {
-      let hints = assets.recognitionModel.engine.workerKeywords(keywords, isFinal: isFinal)
-      guard let audio = try recognitionAudio(pcm, windowStartFrame: windowStartFrame, reuseSpeech: hints != nil)
+      guard let audio = try recognitionAudio(pcm, windowStartFrame: windowStartFrame)
       else { return previousText }
-      previousText = try requestTranscript(audio, hints: hints, deadline: deadline)
-        ?? retryHalves(audio, hints: hints, deadline: deadline)
+      previousText = try requestTranscript(audio, deadline: deadline)
+        ?? retryHalves(audio, deadline: deadline)
       return previousText
     } catch {
       shutdown()
@@ -130,23 +124,23 @@ actor HaasWorker: HaasTranscribing {
     }
   }
 
-  private func retryHalves(_ audio: Data, hints: String?, deadline: ContinuousClock.Instant) throws -> String {
+  private func retryHalves(_ audio: Data, deadline: ContinuousClock.Instant) throws -> String {
     // Int16 フレームの境界で一度だけ分割し、上限に再到達した側の反復本文は捨てる。
     let split = (audio.count / 4) * 2
     guard split > 0 else { return "" }
-    let first = try requestTranscript(Data(audio.prefix(split)), hints: hints, deadline: deadline) ?? ""
-    let last = try requestTranscript(Data(audio.dropFirst(split)), hints: hints, deadline: deadline) ?? ""
+    let first = try requestTranscript(Data(audio.prefix(split)), deadline: deadline) ?? ""
+    let last = try requestTranscript(Data(audio.dropFirst(split)), deadline: deadline) ?? ""
     return first + last
   }
 
   private func requestTranscript(
-    _ audio: Data, hints: String?, deadline: ContinuousClock.Instant
+    _ audio: Data, deadline: ContinuousClock.Instant
   ) throws -> String? {
     sequence += 1
     let id = String(sequence)
     let chunk = Chunk(id: id, pcm: audio.base64EncodedString())
     try writeLine(JSONEncoder().encode(chunk), deadline: deadline)
-    try writeLine(JSONEncoder().encode(Request(id: id, keywords: hints)), deadline: deadline)
+    try writeLine(JSONEncoder().encode(Request(id: id)), deadline: deadline)
     while true {
       let response = try readMessage(deadline: deadline)
       guard response.id == id else { throw HaasError.invalidResponse }
@@ -158,30 +152,20 @@ actor HaasWorker: HaasTranscribing {
     }
   }
 
-  private func recognitionAudio(_ pcm: Data, windowStartFrame: Int, reuseSpeech: Bool) throws -> Data? {
+  private func recognitionAudio(_ pcm: Data, windowStartFrame: Int) throws -> Data? {
     guard let vad else { return pcm }
     if vad.windowStartFrame != windowStartFrame {
       try vad.begin(windowStartFrame: windowStartFrame)
       previousText = ""
-      previousAudio = nil
     }
-    if let speech = try vad.audioToRecognize(pcm) {
-      previousAudio = speech
-      return speech
-    }
-    // 同じ音声の確定だけは、途中結果で使わなかった用語ヒントを適用する。
-    return reuseSpeech ? previousAudio : nil
+    return try vad.audioToRecognize(pcm)
   }
 
   func speechEndFrame() -> Int? { vad?.lastSpeechFrame }
 
-  func setKeywords(_ keywords: String) { self.keywords = keywords }
-
   func resetSession() {
     vad?.reset()
     previousText = ""
-    previousAudio = nil
-    keywords = ""
   }
 
   @discardableResult
@@ -273,10 +257,9 @@ actor HaasWorker: HaasTranscribing {
     let type = "transcribe"
     let id: String
     let sampleRate = 16000
-    let keywords: String?
 
     enum CodingKeys: String, CodingKey {
-      case type, id, keywords
+      case type, id
       case sampleRate = "sample_rate"
     }
   }

@@ -12,14 +12,11 @@ private final class HaasRecognitionRun {
   var failure: (any Error)?
   var previewEndFrame = 0
   var previewText = ""
-  var requestedReason: SegmentFinalizeReason?
 }
 
 @MainActor
 final class HaasSpeechRecognizer: SpeechRecognizer {
   var onUpdate: ((RecognitionUpdate) -> Void)?
-  var keywords = ""
-  var vocabularyTask: Task<String, Never>?
   private(set) var pauseCommitCount = 0
   private let worker: any HaasTranscribing
   private var run: HaasRecognitionRun?
@@ -46,7 +43,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     standbyTask = Task { [weak self, worker] in
       defer { self?.standbyStage = nil }
       do {
-        try await worker.prepare(keywords: "", cachedOnly: true) { [weak self] stage in
+        try await worker.prepare(cachedOnly: true) { [weak self] stage in
           await self?.reportStandbyProgress(stage)
         }
       } catch is CancellationError {
@@ -77,28 +74,16 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
 
   func start(onPreparation: (@MainActor (SpeechPreparationStage) -> Void)?) async throws -> AVAudioFormat {
     pauseCommitCount = 0
-    let vocabulary = vocabularyTask
-    vocabularyTask = nil
-    try await withTaskCancellationHandler {
-      async let prepared: Void = prepareForRecording(onPreparation: onPreparation)
-      if let vocabulary { keywords = await vocabulary.value }
-      try Task.checkCancellation()
-      try await prepared
-      await worker.setKeywords(keywords)
-    } onCancel: { vocabulary?.cancel() }
+    try await awaitStandby(onPreparation: onPreparation)
+    try await worker.prepare(cachedOnly: false) { stage in
+      await onPreparation?(stage)
+    }
     try Task.checkCancellation()
     guard let format = AVAudioFormat(
       commonFormat: .pcmFormatInt16, sampleRate: Double(HaasAudioWindow.sampleRate), channels: 1, interleaved: false)
     else { throw SpeechLaneError.noCompatibleAudioFormat }
     run = HaasRecognitionRun()
     return format
-  }
-
-  private func prepareForRecording(onPreparation: (@MainActor (SpeechPreparationStage) -> Void)?) async throws {
-    try await awaitStandby(onPreparation: onPreparation)
-    try await worker.prepare(keywords: keywords, cachedOnly: false) { stage in
-      await onPreparation?(stage)
-    }
   }
 
   func append(_ buffer: AVAudioPCMBuffer) throws {
@@ -114,17 +99,15 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     schedule(run)
   }
 
-  func finalizeSegment(reason: SegmentFinalizeReason) async {
+  func finalizeSegment() async {
     guard let run, run.acceptingAudio, run.failure == nil else { return }
     run.commitThrough = run.audio.endFrame
-    run.requestedReason = reason
     schedule(run, force: true)
-    // パレットを待たせるのは既存と同じ上限。推論は止めず、同時に 2 件送らない。
     await VoxPoll.wait(
       until: { !self.isSegmentFinalizePending || run.failure != nil },
       deadline: voxNowMilliseconds() + SpeechLane.segmentFinalizeTimeoutMilliseconds,
       step: .milliseconds(5), now: voxNowMilliseconds)
-    voxLog("segment_finalized reason=\(reason.rawValue) engine=\(engine.rawValue) pending=\(isSegmentFinalizePending)")
+    voxLog("segment_finalized reason=pause engine=\(engine.rawValue) pending=\(isSegmentFinalizePending)")
   }
 
   func finish() async throws {
@@ -136,7 +119,6 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     if let failure = run.failure { throw failure }
     self.run = nil
     await worker.resetSession()
-    keywords = ""
   }
 
   func abort() async {
@@ -159,9 +141,6 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     previous?.inference?.cancel()
     await previous?.inference?.value
     await worker.resetSession()
-    keywords = ""
-    vocabularyTask?.cancel()
-    vocabularyTask = nil
   }
 
   private func schedule(_ run: HaasRecognitionRun, force: Bool = false) {
@@ -195,11 +174,11 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
         : (requested > 0 ? requested : run.audio.frameCount)
       let start = run.audio.startFrame
       let end = start + count
-      var text: String
-      if end == run.previewEndFrame && (!isFinal || keywords.isEmpty) {
+      let text: String
+      if end == run.previewEndFrame {
         text = run.previewText
       } else {
-        text = try await worker.transcribe(run.audio.prefix(frames: count), windowStartFrame: start, isFinal: isFinal)
+        text = try await worker.transcribe(run.audio.prefix(frames: count), windowStartFrame: start)
       }
       guard self.run === run else { return }
       let speechEnd = await worker.speechEndFrame()
@@ -209,13 +188,9 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
       } == true && (!text.isEmpty || !run.previewText.isEmpty)
       if paused {
         isFinal = true
-        if !keywords.isEmpty {
-          text = try await worker.transcribe(run.audio.prefix(frames: count), windowStartFrame: start, isFinal: true)
-        }
         pauseCommitCount += 1
         voxLog("segment_finalized reason=pause engine=\(engine.rawValue) pending=false")
       }
-      guard self.run === run else { return }
       if isFinal {
         let hadPreview = !run.previewText.isEmpty
         run.audio.consume(frames: count)
@@ -225,8 +200,7 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
           onUpdate?(RecognitionUpdate(text: text, isFinal: true, timings: [
             TimedText(
               text: text, startSeconds: Double(start) / 16000, endSeconds: Double(end) / 16000)
-          ], completesSentence: paused || (requested > 0 && end >= run.commitThrough
-            && (!run.acceptingAudio || run.requestedReason == .pause))))
+          ], completesSentence: paused || (requested > 0 && end >= run.commitThrough)))
         }
       } else {
         let changed = text != run.previewText

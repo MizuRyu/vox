@@ -15,7 +15,7 @@ protocol SpeechRecognizer: AnyObject {
   var isSegmentFinalizePending: Bool { get }
   func start(onPreparation: (@MainActor (SpeechPreparationStage) -> Void)?) async throws -> AVAudioFormat
   func append(_ buffer: AVAudioPCMBuffer) throws
-  func finalizeSegment(reason: SegmentFinalizeReason) async
+  func finalizeSegment() async
   func finish() async throws
   func abort() async
 }

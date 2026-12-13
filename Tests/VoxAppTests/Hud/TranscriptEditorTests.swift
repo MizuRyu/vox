@@ -144,6 +144,22 @@ struct TranscriptEditorTests {
         .isEqual(NSColor.labelColor) == true, "打った文字が通常色でない")
   }
 
+  @Test("録音中の記号は本文に入り、削除後も入力の記録を保持する")
+  func symbolsAreLiteralInput() throws {
+    let (model, coordinator, textView, _) = try editor()
+    model.isRecording = true
+    coordinator.sync(textView)
+    #expect(!model.hadInput)
+    for symbol in ["@", "#", "!", "~"] {
+      textView.insertText(symbol, replacementRange: textView.selectedRange())
+    }
+    #expect(model.transcript.text == "@#!~")
+    #expect(model.typedCharacters == 4)
+    textView.insertText("", replacementRange: NSRange(location: 0, length: 4))
+    #expect(model.transcript.text.isEmpty)
+    #expect(model.hadInput)
+  }
+
   @Test("ファイルのペーストはパスを差し込み、文字があるときは通常のペーストに任せる")
   func filePasteInsertsThePath() throws {
     let (model, coordinator, textView, storage) = try editor()
@@ -154,14 +170,14 @@ struct TranscriptEditorTests {
     pasteboard.clearContents()
     pasteboard.writeObjects([URL(fileURLWithPath: root + "/Sources/a.swift") as NSURL])
     #expect(
-      TranscriptFilePaste.pathText(from: pasteboard, repositoryRoot: root) == "Sources/a.swift",
+      TranscriptFilePaste.pathText(from: pasteboard) == "~/vox-hud-check/Sources/a.swift",
       "パスを取り出せない")
     pasteboard.clearContents()
     pasteboard.writeObjects([URL(fileURLWithPath: root + "/b.swift") as NSURL, "文字" as NSString])
     #expect(
-      TranscriptFilePaste.pathText(from: pasteboard, repositoryRoot: root) == nil,
+      TranscriptFilePaste.pathText(from: pasteboard) == nil,
       "テキストが同時にあるのに横取りした")
-    // T21。差し込み位置は全体の末尾（`tail` の末尾）。空白はパレットと同じ規則。
+    // T21。差し込み位置は全体の末尾（`tail` の末尾）。
     let insertion = coordinator.filePathInsertion(
       for: "a.swift", selection: NSRange(location: storage.length, length: 0))
     #expect(insertion?.range == NSRange(location: storage.length, length: 0), "差し込み位置が違う")
@@ -327,8 +343,8 @@ struct TranscriptEditorTests {
     #expect(model.transcript.text == textView.string)
   }
 
-  @Test("変換中の音声とパス挿入は、先に増えた文字に合わせて位置を保つ")
-  func deferredPathFollowsCompositionAndSpeech() throws {
+  @Test("変換中の音声は変換確定後の位置に入る")
+  func deferredSpeechFollowsComposition() throws {
     let (model, coordinator, textView, _) = try editor()
     model.head = "前半後半"
     coordinator.sync(textView)
@@ -337,12 +353,11 @@ struct TranscriptEditorTests {
     textView.setMarkedText("しゅうせい", selectedRange: NSRange(location: 5, length: 0), replacementRange: textView.selectedRange())
     coordinator.sync(textView)
     model.applyTentative("音声候補")
-    model.requestInsertion(PaletteInsertion.insert("Sources/Example.swift", into: model.transcript.text, at: 4))
     textView.insertText("修正", replacementRange: textView.markedRange())
     coordinator.sync(textView)
-    #expect(textView.string == "前半修正音声候補後半 Sources/Example.swift ")
+    #expect(textView.string == "前半修正音声候補後半")
     model.commitFinal("音声")
-    #expect(textView.string == "前半修正音声後半 Sources/Example.swift ")
+    #expect(textView.string == "前半修正音声後半")
     #expect(model.transcript.text == textView.string)
   }
 

@@ -100,7 +100,7 @@ struct SettingsStoreTests {
 
     // save round trip is private and preserves launch independent preferences
     let saved = HotkeySettings(
-      toggleKey: "opt+space", paletteKey: "ctrl+j", autoEnterEnabled: true,
+      toggleKey: "opt+space", holdKey: "ctrl+j", autoEnterEnabled: true,
       autoEnterUnverified: true)
     var savedWithVoiceProcessing = saved
     savedWithVoiceProcessing.voiceProcessingEnabled = true
@@ -216,7 +216,7 @@ struct SettingsStoreTests {
     let second = SettingsModel(store: store, defaults: .standard)
     first.toggleKey = "opt+space"
     #expect(first.save(), "first save failed")
-    second.paletteKey = "ctrl+j"
+    second.holdKey = "ctrl+j"
     #expect(!second.save(), "stale save accepted")
     #expect(try store.load().toggleKey == "opt+space", "newer choice lost")
 
@@ -224,10 +224,10 @@ struct SettingsStoreTests {
     let overridden = SettingsModel(
       store: store, defaults: .standard, overrides: HotkeyOverrides(toggle: "ctrl+l"))
     overridden.toggleKey = "ctrl+l"
-    overridden.paletteKey = "ctrl+j"
+    overridden.holdKey = "ctrl+j"
     #expect(overridden.save(), "independent key save failed")
     #expect(try store.load().toggleKey == "opt+space", "CLI override leaked into settings")
-    #expect(try store.load().paletteKey == "ctrl+j", "unlocked key not saved")
+    #expect(try store.load().holdKey == "ctrl+j", "unlocked key not saved")
 
     // load failure cannot silently replace a future schema through the model
     let future = Data("{\"schema_version\":99}".utf8)
@@ -242,7 +242,7 @@ struct SettingsStoreTests {
     let conflicting = SettingsModel(
       store: store, defaults: .standard,
       overrides: HotkeyOverrides(toggle: "opt+space"))
-    conflicting.paletteKey = "cmd+shift+space"
+    conflicting.holdKey = "cmd+shift+space"
     #expect(!conflicting.save(), "saved shortcuts prevent the next launch without the override")
     #expect(try store.load() == HotkeySettings(), "rejected save changed preferences")
   }
@@ -254,19 +254,19 @@ struct SettingsStoreTests {
     try store.save(HotkeySettings())
 
     // startup recovers a saved conflict without overwriting preferences
-    try store.save(HotkeySettings(paletteKey: "cmd+shift+space"))
+    try store.save(HotkeySettings(holdKey: "cmd+shift+space"))
     let before = try store.contents()
     let startup = try SettingsStartup(store: store, defaults: .standard)
     #expect(startup.configuration.toggle.spec == "cmd+shift+space", "fallback toggle changed")
-    #expect(startup.configuration.palette.spec == "ctrl+p", "conflict was not recovered")
+    #expect(startup.configuration.hold == nil, "conflict was not recovered")
     #expect(startup.warning != nil, "recovery was silent")
     #expect(try store.contents() == before, "startup overwrote conflicting preferences")
     let model = SettingsModel(store: store, defaults: .standard)
-    model.paletteKey = "ctrl+j"
+    model.holdKey = "ctrl+j"
     #expect(model.save(), "editor cannot repair the conflicting preference")
 
     // settings-only stays available when CLI keys conflict
-    try store.save(HotkeySettings())
+    try store.save(HotkeySettings(holdKey: "ctrl+p"))
     let overrides = HotkeyOverrides(toggle: "ctrl+p")
     #expect(throws: (any Error).self) {
       _ = try SettingsStartup(store: store, defaults: .standard, overrides: overrides)
@@ -277,13 +277,13 @@ struct SettingsStoreTests {
     #expect(editorStartup.warning != nil, "editor startup hid the configuration error")
 
     // CLI override can resolve a saved key conflict without losing the saved key
-    try store.save(HotkeySettings(paletteKey: "cmd+shift+space"))
+    try store.save(HotkeySettings(holdKey: "cmd+shift+space"))
     let resolved = try SettingsStartup(
       store: store, defaults: .standard,
       overrides: HotkeyOverrides(toggle: "opt+space"))
     #expect(resolved.configuration.toggle.spec == "opt+space", "CLI override lost")
     #expect(
-      resolved.configuration.palette.spec == "cmd+shift+space", "valid saved palette key discarded")
+      resolved.configuration.hold?.spec == "cmd+shift+space", "valid saved hold key discarded")
     #expect(resolved.warning == nil, "valid effective settings reported a conflict")
 
     // startup retains overrides and preserves malformed preferences
@@ -308,7 +308,7 @@ struct SettingsStoreTests {
     var delivered: [HotkeyConfiguration] = []
     controller.onConfigurationChange = { delivered.append($0) }
     controller.beginSession()
-    try store.save(HotkeySettings(toggleKey: "opt+space", paletteKey: "ctrl+j"))
+    try store.save(HotkeySettings(toggleKey: "opt+space", holdKey: "ctrl+j"))
     controller.reload()
     #expect(
       controller.activeConfiguration.toggle.spec == "cmd+shift+space",
@@ -317,7 +317,7 @@ struct SettingsStoreTests {
     #expect(
       controller.activeConfiguration.toggle.spec == "opt+space", "pending key was not applied")
     #expect(
-      delivered.last?.palette.spec == "ctrl+j", "updated keys did not reach the monitor callback")
+      delivered.last?.hold?.spec == "ctrl+j", "updated keys did not reach the monitor callback")
 
     // controller loads auto Enter and preserves it across invalid reload
     try store.save(HotkeySettings(

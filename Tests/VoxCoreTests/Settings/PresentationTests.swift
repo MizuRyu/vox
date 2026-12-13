@@ -27,31 +27,25 @@ struct PresentationTests {
     var presentation = SettingsPresentationState()
     _ = presentation.transition(to: .starting)
     #expect(
-      presentation.focusAfterClosing(paletteOpen: false, textEntryEnabled: true) == .hud,
+      presentation.focusAfterClosing(textEntryEnabled: true) == .hud,
       "closing settings during startup does not restore the HUD")
     #expect(
-      presentation.focusAfterClosing(paletteOpen: false, textEntryEnabled: false) == .none,
+      presentation.focusAfterClosing(textEntryEnabled: false) == .none,
       "settings close violates no-edit-mode during startup")
     _ = presentation.transition(to: .recording)
     #expect(
-      presentation.focusAfterClosing(paletteOpen: true, textEntryEnabled: true) == .palette,
-      "closing settings sends palette search typing into the transcript")
-    #expect(
-      presentation.focusAfterClosing(paletteOpen: true, textEntryEnabled: false) == .palette,
-      "no-edit-mode prevents restoring the interactive palette")
-    #expect(
-      presentation.focusAfterClosing(paletteOpen: false, textEntryEnabled: true) == .hud,
+      presentation.focusAfterClosing(textEntryEnabled: true) == .hud,
       "closing settings does not restore the recording HUD")
     #expect(
-      presentation.focusAfterClosing(paletteOpen: false, textEntryEnabled: false) == .none,
+      presentation.focusAfterClosing(textEntryEnabled: false) == .none,
       "settings close violates no-edit-mode during recording")
     _ = presentation.transition(to: .finishing)
     #expect(
-      presentation.focusAfterClosing(paletteOpen: true, textEntryEnabled: true) == .none,
+      presentation.focusAfterClosing(textEntryEnabled: true) == .none,
       "closing settings steals focus while finishing")
     _ = presentation.transition(to: .idle)
     #expect(
-      presentation.focusAfterClosing(paletteOpen: false, textEntryEnabled: true) == .none,
+      presentation.focusAfterClosing(textEntryEnabled: true) == .none,
       "closing idle settings focuses a hidden HUD")
   }
 }

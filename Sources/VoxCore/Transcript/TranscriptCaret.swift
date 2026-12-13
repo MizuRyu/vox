@@ -18,16 +18,6 @@ public struct TranscriptAppend: Equatable, Sendable {
 }
 
 public enum TranscriptCaret {
-  /// 保留した挿入位置を、先に反映した編集の後ろへ追従させる。
-  public static func rebased(_ location: Int, by change: (range: NSRange, text: String)) -> Int {
-    guard location >= change.range.location else { return location }
-    let insertedLength = (change.text as NSString).length
-    if location >= NSMaxRange(change.range) {
-      return location + insertedLength - change.range.length
-    }
-    return change.range.location + insertedLength
-  }
-
   /// 共通の前後を残し、変わった範囲だけを置換する。書記素の途中では区切らない。
   public static func replacement(current: String, desired: String) -> (range: NSRange, text: String)? {
     guard !current.utf16.elementsEqual(desired.utf16) else { return nil }

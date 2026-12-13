@@ -17,9 +17,6 @@ public func runVox(arguments: [String]) -> Never {
   }
   let isBundled = Bundle.main.bundleURL.pathExtension == "app"
   let (log, logError) = installApplicationLog(isBundled: isBundled)
-  VoxConfig.fallbackRepositories = options.fallbackRepositories
-  VoxConfig.allowCurrentDirectoryFallback = ResidentPalettePolicy.allowsCurrentDirectoryFallback(
-    isBundled: isBundled)
 
   // 履歴を出すだけのモード。権限は要らないのでゲートより前に処理する。
   if let limit = options.printHistoryLimit {
@@ -86,7 +83,6 @@ private func makeSettingsController(options: VoxOptions) -> SettingsController {
     voxWrite(Data((warning + "\n").utf8), to: .standardError)
   }
   VoxConfig.toggleChord = startup.configuration.toggle
-  VoxConfig.paletteChord = startup.configuration.palette
   return SettingsController(store: store, defaults: defaults,
     overrides: options.hotkeyOverrides, configuration: startup.configuration)
 }

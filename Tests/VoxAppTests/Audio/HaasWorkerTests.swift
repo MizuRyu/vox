@@ -20,10 +20,10 @@ struct HaasWorkerTests {
       await progress(.checkingFiles)
     }, makeVAD: { _ in nil })
     let cold = ProgressLog()
-    try await worker.prepare(keywords: "") { await cold.append($0) }
+    try await worker.prepare { await cold.append($0) }
     #expect(await cold.stages == [.checkingFiles, .loadingModel])
     let warm = ProgressLog()
-    try await worker.prepare(keywords: "") { await warm.append($0) }
+    try await worker.prepare { await warm.append($0) }
     #expect(await warm.stages.isEmpty)
     await worker.shutdown()
   }
@@ -63,37 +63,16 @@ struct HaasWorkerTests {
     #expect(getenv("GGML_METAL_DEVICES").map { String(cString: $0) } == previous)
   }
 
-  @Test("Cohereの確定要求は用語を受け取ってもkeywordsを送信しない", arguments: [SpeechModelAsset.cohere2b, .cohereNano])
-  func cohereRequests(model: SpeechModelAsset) async throws {
+  @Test("音声認識の要求には会話由来の情報を含めない", arguments: [SpeechModelAsset.haas, .cohere2b, .cohereNano])
+  func recognitionRequestFields(model: SpeechModelAsset) async throws {
     let assets = try fixture(mode: "ok", model: model)
     defer { try? FileManager.default.removeItem(at: assets.root) }
     let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
-    try await worker.prepare(keywords: "試験")
-    await worker.setKeywords("追加用語")
-    _ = try await worker.transcribe(Data([0, 0]), isFinal: true)
-    let file = assets.root.appendingPathComponent("request.json")
-    let request = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-    #expect(request["keywords"] == nil)
-    await worker.shutdown()
-  }
-
-  @Test("用語は認識要求へ渡し、再利用したワーカーでも次の録音へ持ち越さない")
-  func sessionKeywords() async throws {
-    let assets = try fixture(mode: "ok")
-    defer { try? FileManager.default.removeItem(at: assets.root) }
-    let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in }, makeVAD: { _ in nil })
-    try await worker.prepare(keywords: "Haas\nOrca")
+    try await worker.prepare()
     _ = try await worker.transcribe(Data([0, 0]))
     let file = assets.root.appendingPathComponent("request.json")
-    let partial = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-    #expect(partial["keywords"] == nil)
-    _ = try await worker.transcribe(Data([0, 0]), isFinal: true)
-    let first = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-    #expect(first["keywords"] as? String == "Haas\nOrca")
-    await worker.resetSession()
-    _ = try await worker.transcribe(Data([0, 0]), isFinal: true)
-    let second = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-    #expect(second["keywords"] == nil)
+    let request = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    #expect(Set(request.keys) == ["type", "id", "sample_rate"])
     await worker.shutdown()
   }
 
@@ -110,7 +89,7 @@ struct HaasWorkerTests {
     try FileManager.default.linkItem(
       atPath: try #require(environment["VOX_VAD_MODEL"]), toPath: assets.vadModel.path)
     let worker = HaasWorker(assets: assets, prepareAssets: { _, _ in })
-    try await worker.prepare(keywords: "Haas")
+    try await worker.prepare()
     let files = try FileManager.default.contentsOfDirectory(at: audioRoot, includingPropertiesForKeys: nil)
       .filter {
         $0.pathExtension == "wav" && ($0.lastPathComponent.hasPrefix("noise-") || $0.lastPathComponent.hasPrefix("short-")
@@ -126,7 +105,7 @@ struct HaasWorkerTests {
       for end in stride(from: 3200, to: data.count, by: 3200) {
         text = try await worker.transcribe(Data(data.prefix(end)), windowStartFrame: index * 160000)
       }
-      text = try await worker.transcribe(data, windowStartFrame: index * 160000, isFinal: true)
+      text = try await worker.transcribe(data, windowStartFrame: index * 160000)
       if file.lastPathComponent.hasPrefix("noise-") {
         #expect(text.isEmpty, "雑音をASRへ渡してはいけない")
         silence += 1
@@ -165,7 +144,7 @@ struct HaasWorkerTests {
     let channel = try #require(buffer.int16ChannelData?[0])
     channel.update(from: samples, count: samples.count)
     try recognizer.append(buffer)
-    await recognizer.finalizeSegment(reason: .palette)
+    await recognizer.finalizeSegment()
     buffer.frameLength = 1
     try recognizer.append(buffer)
     try await recognizer.finish()

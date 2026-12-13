@@ -6,7 +6,7 @@ import VoxCore
 
 @Suite("Settings: ショートカットの表記と優先順位")
 struct HotkeyTests {
-  @Test("音声認識の保存値・識別子・用語指定はモデルごとに固定する")
+  @Test("音声認識の保存値・識別子はモデルごとに固定する")
   func speechEngineContract() throws {
     let choices: [(SpeechEngine, String, String)] = [
       (.haas, "haas", "haas-v1.0-dialogue-q4_k-speech.cpp-0.14.0"),
@@ -22,9 +22,6 @@ struct HotkeyTests {
       let fields = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
       #expect(fields["speech_engine"] as? String == key)
       #expect(engine.modelIdentifier == identifier)
-      #expect(engine.workerKeywords("用語", isFinal: true) == (engine == .haas ? "用語" : nil))
-      #expect(engine.workerKeywords("用語", isFinal: false) == nil)
-      #expect(engine.workerKeywords("", isFinal: true) == nil)
     }
   }
 
@@ -48,14 +45,14 @@ struct HotkeyTests {
   @Test("settings reject plain typing and duplicate hotkeys")
   func settingsRejectPlainTypingAndDuplicateHotkeys() {
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(toggleKey: "k", paletteKey: "ctrl+p").resolved(defaults: .standard)
+      _ = try HotkeySettings(toggleKey: "k").resolved(defaults: .standard)
     }
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(toggleKey: "ctrl+return", paletteKey: "control+enter").resolved(
+      _ = try HotkeySettings(toggleKey: "ctrl+return", holdKey: "control+enter").resolved(
         defaults: .standard)
     }
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(toggleKey: "esc", paletteKey: "ctrl+p").resolved(defaults: .standard)
+      _ = try HotkeySettings(toggleKey: "esc").resolved(defaults: .standard)
     }
   }
 
@@ -74,8 +71,6 @@ struct HotkeyTests {
     #expect(
       try saved.resolved(defaults: .standard).toggle.spec == "cmd+shift+space",
       "toggle default changed")
-    #expect(
-      try saved.resolved(defaults: .standard).palette.spec == "ctrl+p", "palette default changed")
   }
 
   @Test("voice processing decodes missing as off and rejects non-boolean values")
@@ -189,6 +184,17 @@ struct HotkeyTests {
     }
   }
 
+  @Test("旧設定のpalette_keyは録音キーと重複しても無視し、保存し直すと消える")
+  func ignoresLegacyPaletteKey() throws {
+    let json = #"{"schema_version":1,"toggle_key":"ctrl+p","palette_key":"ctrl+p","speech_engine":"apple"}"#
+    let settings = try JSONDecoder().decode(HotkeySettings.self, from: Data(json.utf8))
+    #expect(try settings.resolved(defaults: .standard).toggle.spec == "ctrl+p")
+    #expect(settings.speechEngine == .apple)
+    let saved = try JSONEncoder().encode(settings)
+    let fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    #expect(fields["palette_key"] == nil)
+  }
+
   @Test("schema version remains required")
   func schemaVersionRemainsRequired() {
     for json in ["{}", "{\"schema_version\":null}"] {
@@ -201,31 +207,31 @@ struct HotkeyTests {
   @Test("saved preferences win over the standard defaults")
   func savedPreferencesWinOverTheDefaults() throws {
     let config = try HotkeySettings(toggleKey: "opt+space").resolved(defaults: .standard)
-    #expect(config.toggle.spec == "opt+space" && config.palette.spec == "ctrl+p", "saved ignored")
+    #expect(config.toggle.spec == "opt+space", "saved ignored")
   }
 
   @Test("explicit overrides win without mutating saved settings")
   func explicitOverridesWinWithoutMutatingSavedSettings() throws {
     let saved = HotkeySettings(
-      toggleKey: "opt+space", paletteKey: "ctrl+j",
+      toggleKey: "opt+space",
       autoEnterEnabled: true)
     let config = try saved.resolved(
       defaults: .standard, overrides: HotkeyOverrides(toggle: "ctrl+l"))
-    #expect(config.toggle.spec == "ctrl+l" && config.palette.spec == "ctrl+j", "precedence")
+    #expect(config.toggle.spec == "ctrl+l", "precedence")
     #expect(saved.toggleKey == "opt+space", "override persisted")
   }
 
   @Test("effective conflict with explicit override is rejected")
   func effectiveConflictWithOverrideIsRejected() {
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(paletteKey: "ctrl+j").resolved(
+      _ = try HotkeySettings(holdKey: "ctrl+j").resolved(
         defaults: .standard, overrides: HotkeyOverrides(toggle: "ctrl+j"))
     }
   }
 
   @Test("explicit override is held to the same rule as the saved settings")
   func explicitOverrideIsValidatedLikeSavedSettings() {
-    for overrides in [HotkeyOverrides(toggle: "a"), HotkeyOverrides(palette: "shift+a")] {
+    for overrides in [HotkeyOverrides(toggle: "a"), HotkeyOverrides(toggle: "shift+a")] {
       do {
         let config = try HotkeySettings().resolved(defaults: .standard, overrides: overrides)
         Issue.record("plain typing accepted from the command line: \(config.toggle.spec)")

@@ -159,15 +159,6 @@ public struct TranscriptBuffer: Equatable, Sendable {
     return true
   }
 
-  /// M3 / T13 / T21 のパレット挿入。既定は全体の末尾（`tail` の末尾。次に打つ位置）。
-  /// `at` に位置を渡すとそこに入る（`@` を `head` の途中で打った場合）。
-  /// 前後の空白は全文を見て決める。
-  public mutating func insertPalette(_ value: String, at location: Int? = nil) {
-    let plan = PaletteInsertion.insert(value, into: text, at: location ?? length)
-    guard !plan.inserted.isEmpty else { return }
-    insertTyped(plan.inserted, at: plan.location)
-  }
-
   public mutating func setCaret(_ location: Int) {
     caret = clampCaret(location)
   }

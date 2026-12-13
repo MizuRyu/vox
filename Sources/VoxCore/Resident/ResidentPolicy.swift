@@ -108,12 +108,6 @@ public enum ResidentPermissionPolicy {
   }
 }
 
-public enum ResidentPalettePolicy {
-  public static func allowsCurrentDirectoryFallback(isBundled: Bool) -> Bool {
-    !isBundled
-  }
-}
-
 public enum ResidentControlPresentationReason: Sendable, Equatable {
   case startup(isBundled: Bool, launchedAtLogin: Bool)
   case reopen

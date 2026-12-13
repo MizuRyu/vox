@@ -2,14 +2,14 @@
 
 「どのファイルが有効な仕様か」をここで一元管理します。
 
-最終確認日: 2026-09-23
+最終確認日: 2026-12-14
 
 ## 使う
 
 | ファイル | 内容 |
 |---|---|
 | [../README.md](../README.md) | インストールと基本操作 |
-| [usage.md](usage.md) | 詳しい操作、ファイル検索、設定、権限、データ保存、制約 |
+| [usage.md](usage.md) | 詳しい操作、設定、権限、データ保存、制約 |
 | [../SECURITY.md](../SECURITY.md) | データの扱いと脆弱性の報告 |
 | [MANUAL-VERIFICATION.md](MANUAL-VERIFICATION.md) | リリース前に利用者が実機で確認する手動確認の TC 一覧 |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) | 既知の制約・未解決の不具合・未実装の一覧 |
@@ -33,7 +33,6 @@
 | [specs/01-requirements.md](specs/01-requirements.md) | 要件、二段構成という設計の芯 |
 | [specs/02-speech-engines.md](specs/02-speech-engines.md) | 採用エンジン、実測値、却下した候補 |
 | [specs/03-architecture.md](specs/03-architecture.md) | プロセス構成、キー体系、テキスト契約、挿入 |
-| [specs/04-command-palette.md](specs/04-command-palette.md) | パレット、sigil、検索対象の解決 |
 | [specs/05-text-postprocessing.md](specs/05-text-postprocessing.md) | フィラー除去、辞書、訂正（訂正 UI は未実装） |
 | [specs/06-permissions-and-risks.md](specs/06-permissions-and-risks.md) | 権限と残っているリスク |
 | [specs/07-project-structure.md](specs/07-project-structure.md) | 目標のディレクトリ構成と責務の線 |

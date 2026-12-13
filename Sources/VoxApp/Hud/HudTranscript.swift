@@ -18,7 +18,6 @@ public final class HudModel: ObservableObject {
   private enum DeferredUpdate {
     case tentative(String)
     case final(String)
-    case insertion(PaletteInsertionPlan)
   }
   private var deferredUpdates: [DeferredUpdate] = []
   var hasDeferredUpdates: Bool { !deferredUpdates.isEmpty }
@@ -37,31 +36,18 @@ public final class HudModel: ObservableObject {
   @Published public var focusToken = 0
   /// `reset` のたびに増える。テキストビューの中身を作り直す合図（前の回の本文を残さない）。
   @Published public var resetToken = 0
-  /// T13。パレットが返したパスを caret 位置に差し込む合図。
-  @Published public var insertionToken = 0
 
   /// ユーザーが打った文字数（計測 JSONL の `typed_chars`）。0 なら打っていない。
   public var typedCharacters = 0
 
-  /// T13。`@` の打鍵をパレットの合図として扱ってよい状態か（録音中のみ）。
   public var isRecording = false {
     didSet { if isRecording { preparation = nil } }
   }
   /// T15。テキストビューが IME の変換中（marked text がある）。
-  /// 変換中は esc / ⌃P を tap で飲まない（IME のキャンセルと変換操作を優先する）。
+  /// 変換中は esc を tap で飲まない（IME のキャンセルと変換操作を優先する）。
   public var isComposing = false
-  /// この録音で一度でも打った、変換を始めた、パレットから差し込んだか。消した後も残す（ADR-023）。
+  /// この録音で一度でも打鍵か変換をしたか。消した後も残す（ADR-023）。
   public var hadInput = false
-  /// T13。`--no-sigil-trigger` で false。打鍵トリガーを止めて `⌃P` だけにする。
-  public var sigilTriggerEnabled = true
-  /// T13。sigil が打たれた。第2引数は置き換える選択範囲（UTF-16）。
-  public var onSigil: ((PaletteSigil, NSRange) -> Void)?
-  /// T20。ファイルのペーストを相対パスにするための検索対象のルート。
-  /// パレットが対象を解決したときに入る（未解決なら nil で、絶対パスを `~` に短縮するだけ）。
-  public var repositoryRoot: String?
-
-  /// `insertionToken` と対になる差し込み内容。適用するのはビュー側。
-  public private(set) var pendingInsertion: PaletteInsertionPlan?
 
   /// T18。右上のボタンで HUD を伸ばして全文を見せているか。セッションを越えて覚える。
   @Published public var isExpanded = UserDefaults.standard.bool(forKey: HudModel.expandedKey)
@@ -117,32 +103,16 @@ public final class HudModel: ObservableObject {
     caret = transcript.clampCaret(location)
   }
 
-  /// IMEの本文を反映してから、変換中に保留した音声とパスを順に適用する。
+  /// IMEの本文を反映してから、変換中に保留した音声を順に適用する。
   func acceptEdit(_ buffer: TranscriptBuffer) {
-    let previous = transcript.text
     adopt(buffer)
-    var updates = deferredUpdates
+    let updates = deferredUpdates
     deferredUpdates = []
-    rebaseInsertions(&updates, after: 0, from: previous, to: buffer.text)
-    for index in updates.indices {
-      let previous = transcript.text
-      switch updates[index] {
+    for update in updates {
+      switch update {
       case .tentative(let text): applyTentative(text)
       case .final(let text): commitFinal(text)
-      case .insertion(let plan): requestInsertion(plan)
       }
-      rebaseInsertions(&updates, after: index + 1, from: previous, to: transcript.text)
-    }
-  }
-
-  private func rebaseInsertions(_ updates: inout [DeferredUpdate], after index: Int, from previous: String, to current: String) {
-    guard index < updates.count, let change = TranscriptCaret.replacement(current: previous, desired: current) else { return }
-    for position in index..<updates.count {
-      guard case .insertion(let plan) = updates[position] else { continue }
-      let location = transcript.clampCaret(TranscriptCaret.rebased(plan.location, by: change))
-      let text = (current as NSString).replacingCharacters(in: NSRange(location: location, length: 0), with: plan.inserted)
-      updates[position] = .insertion(PaletteInsertionPlan(text: text, inserted: plan.inserted,
-        location: location, caret: location + (plan.inserted as NSString).length))
     }
   }
 
@@ -210,29 +180,6 @@ public final class HudModel: ObservableObject {
     for task in attachmentTasks { task.cancel() }
     attachmentTasks = []
   }
-
-  /// パレットの確定。`plan.location` は全文のオフセット（T17）。
-  /// どの区画に入るかは `TranscriptBuffer` の規則に任せ、ビューには差分の当て方を渡す。
-  public func requestInsertion(_ plan: PaletteInsertionPlan) {
-    guard !plan.inserted.isEmpty else { return }
-    guard !deferWhileComposing(.insertion(plan)) else { return }
-    var buffer = transcript
-    guard buffer.insertTyped(plan.inserted, at: plan.location) else { return }
-    hadInput = true
-    pendingInsertion = plan
-    adopt(buffer)
-    insertionToken += 1
-    onTranscriptChange?()
-  }
-
-  func restoreLiteralSigil(at range: NSRange) {
-    var buffer = transcript
-    guard buffer.replace(range: buffer.clampSelection(range), with: "@") else { return }
-    adopt(buffer)
-    hadInput = true
-    typedCharacters += 1
-    onTranscriptChange?()
-  }
 }
 
 /// 本文のテキストビュー。head + tentative + tail を 1 本のテキストとして描く（T21）。
@@ -254,7 +201,6 @@ public struct TranscriptEditor: NSViewRepresentable {
   let tail: String
   let resetToken: Int
   let focusToken: Int
-  let insertionToken: Int
 
   public init(model: HudModel) {
     self.model = model
@@ -263,7 +209,6 @@ public struct TranscriptEditor: NSViewRepresentable {
     self.tail = model.tail
     self.resetToken = model.resetToken
     self.focusToken = model.focusToken
-    self.insertionToken = model.insertionToken
   }
 
   public func makeCoordinator() -> Coordinator { Coordinator(model: model) }
@@ -460,21 +405,6 @@ public struct TranscriptEditor: NSViewRepresentable {
         return false
       }
       let replacement = replacementString ?? ""
-      // T13。`@` などの sigil はパレットの合図として食べる（文字としては入れない）。
-      // 変換中の `@` は変換操作の一部なので合図にしない。
-      switch SigilTrigger.classify(
-        replacement: replacement, isRecording: model.isRecording,
-        hasOption: NSEvent.modifierFlags.contains(.option),
-        enabled: model.sigilTriggerEnabled && model.onSigil != nil,
-        isComposing: isComposing) {
-      case .open(let sigil):
-        model.onSigil?(sigil, affectedCharRange)
-        return false
-      case .ignore:
-        return false
-      case .insertLiteral:
-        break
-      }
       // 変換中の受理は buffer に当てない（確定後の実文字列から取り直す）。
       pendingEdit = isComposing ? nil : (affectedCharRange, replacement)
       return true
@@ -547,15 +477,13 @@ public struct TranscriptEditor: NSViewRepresentable {
 
     // MARK: T20 ファイルのペースト
 
-    /// `⌘V` でファイルが来たときの差し込み。パレットと同じ空白規則（`PaletteInsertion`）で入れる。
+    /// `⌘V` でファイルが来たときの差し込み。前後に空白を補う。
     /// caret が淡色の内部を指していたら全体の末尾に寄せる（T21。そこが次に打つ場所）。
     public func filePathInsertion(for value: String, selection: NSRange)
       -> (range: NSRange, text: String)? {
       guard !value.isEmpty else { return nil }
       let clamped = buffer.clampSelection(selection)
-      let plan = PaletteInsertion.insert(value, into: buffer.text, at: clamped.location)
-      guard !plan.inserted.isEmpty else { return nil }
-      return (NSRange(location: plan.location, length: clamped.length), plan.inserted)
+      return (clamped, FilePathFormat.spaced(value, in: buffer.text, at: clamped.location))
     }
 
     // MARK: 補助
@@ -629,8 +557,7 @@ public final class TranscriptTextView: NSTextView {
       super.paste(sender)
       return
     }
-    if let value = TranscriptFilePaste.pathText(
-      from: pasteboard, repositoryRoot: coordinator.model.repositoryRoot),
+    if let value = TranscriptFilePaste.pathText(from: pasteboard),
       let insertion = coordinator.filePathInsertion(for: value, selection: selectedRange()) {
       // `insertText` は shouldChangeTextIn / textDidChange を通るので、
       // buffer と typed_chars は通常の打鍵と同じ経路で更新される。
@@ -657,8 +584,7 @@ public final class TranscriptTextView: NSTextView {
       let outcome = await Task.detached { store.save(data, kind: kind) }.value
       guard !Task.isCancelled, let self, let coordinator = self.coordinator else { return }
       switch TranscriptImagePaste.result(
-        for: outcome, repositoryRoot: coordinator.model.repositoryRoot,
-        homeDirectory: NSHomeDirectory()) {
+        for: outcome, homeDirectory: NSHomeDirectory()) {
       case .insert(let path):
         // 選択は置き換えない。書き込みの間に選んだ文字を消さないため、長さ 0 の位置に入れる
         // （同期のファイルペーストは選択を置き換えるが、そちらは打鍵と同じ瞬間の操作）。
@@ -706,13 +632,11 @@ enum TranscriptImagePaste {
   }
 
   static func result(
-    for outcome: AttachmentStore.SaveOutcome, repositoryRoot: String?, homeDirectory: String
+    for outcome: AttachmentStore.SaveOutcome, homeDirectory: String
   ) -> Result {
     switch outcome {
     case .saved(let path):
-      .insert(
-        FilePathFormat.display(
-          path: path, repositoryRoot: repositoryRoot, homeDirectory: homeDirectory))
+      .insert(FilePathFormat.display(path: path, homeDirectory: homeDirectory))
     case .failed: .notice(saveFailedNotice)
     }
   }
@@ -722,7 +646,7 @@ enum TranscriptImagePaste {
 public enum TranscriptFilePaste {
   /// ファイルが無いか、テキストが同時にあるときは nil（通常のペーストを壊さない）。
   /// 複数ファイルは半角空白区切り。
-  public static func pathText(from pasteboard: NSPasteboard, repositoryRoot: String?) -> String? {
+  public static func pathText(from pasteboard: NSPasteboard) -> String? {
     if pasteboard.availableType(from: [.string, .rtf, .rtfd, .html]) != nil { return nil }
     guard pasteboard.availableType(from: [.fileURL]) != nil else { return nil }
     let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
@@ -730,7 +654,7 @@ public enum TranscriptFilePaste {
       !urls.isEmpty
     else { return nil }
     let text = FilePathFormat.insertion(
-      paths: urls.map(\.path), repositoryRoot: repositoryRoot, homeDirectory: NSHomeDirectory())
+      paths: urls.map(\.path), homeDirectory: NSHomeDirectory())
     return text.isEmpty ? nil : text
   }
 }

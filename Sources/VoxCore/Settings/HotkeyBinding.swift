@@ -11,9 +11,6 @@ public struct HotkeyBinding: Sendable, Equatable, CustomStringConvertible {
 
   public static let commandShiftSpace = HotkeyBinding(
     keyCode: 49, command: true, shift: true, control: false, option: false, label: "⌘⇧Space")
-  /// パレットの既定（設計書 §4）。
-  public static let controlP = HotkeyBinding(
-    keyCode: 35, command: false, shift: false, control: true, option: false, label: "⌃P")
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.keyCode == rhs.keyCode && lhs.command == rhs.command && lhs.shift == rhs.shift

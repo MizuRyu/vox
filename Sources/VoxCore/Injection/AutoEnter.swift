@@ -106,9 +106,13 @@ public enum AutoEnterGate {
   static let unverifiedDelaySeconds = 0.5
 
   /// ADR-025。ターミナルは画面全体を読めるが、貼った本文との一致は取れない。読み返せないアプリとして扱う。
-  /// 表はパレットの対象判定（`PaletteTargetAdapter`）と共有する。
   public static func readsBack(bundleIdentifier: String?) -> Bool {
-    PaletteTargetAdapter.forBundleIdentifier(bundleIdentifier) != .terminal
+    // LaunchServicesでは同じアプリの識別子でも大文字小文字が異なることがある。
+    switch bundleIdentifier?.lowercased() {
+    case "com.apple.terminal", "com.mitchellh.ghostty", "com.cmuxterm.app",
+      "com.googlecode.iterm2", "dev.warp.warp-stable": false
+    default: true
+    }
   }
 
   /// 読み返しが一致すれば、すぐに Return を打つ。一致しない・読めないときは `sendWhenUnverified` が

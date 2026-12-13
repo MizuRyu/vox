@@ -13,31 +13,30 @@ import VoxCore
 struct HotkeyDecisionTests {
   private func decide(
     keyCode: Int64, flags: CGEventFlags = [], isAutorepeat: Bool = false,
-    wantsPalette: Bool = true, wantsEscape: Bool = true
+    wantsEscape: Bool = true
   ) -> HotkeyDecision {
     HotkeyMonitor.decide(
       keyCode: keyCode, flags: flags, isAutorepeat: isAutorepeat, toggle: .commandShiftSpace,
-      palette: .controlP, wantsPalette: wantsPalette, wantsEscape: wantsEscape)
+      wantsEscape: wantsEscape)
   }
 
-  @Test("トグル・パレット・esc はそれぞれの出来事になる")
+  @Test("トグル・esc はそれぞれの出来事になる")
   func matchedKeysBecomeEvents() {
     #expect(
       decide(
         keyCode: HotkeyBinding.commandShiftSpace.keyCode, flags: [.maskCommand, .maskShift])
         == .toggle, "トグルの打鍵が出来事にならない")
-    #expect(
-      decide(keyCode: HotkeyBinding.controlP.keyCode, flags: [.maskControl]) == .palette,
-      "パレットの打鍵が出来事にならない")
     #expect(decide(keyCode: 53) == .escape, "esc が出来事にならない")
+  }
+
+  @Test("既定の録音中も⌃Pを入力先へ渡す")
+  func controlPPassesThrough() {
+    #expect(decide(keyCode: 35, flags: [.maskControl]) == .pass)
   }
 
   @Test("飲まないと決めた回は素通しする")
   func unmatchedKeysPassThrough() {
     #expect(decide(keyCode: 0) == .pass, "無関係のキーを飲んだ")
-    #expect(
-      decide(keyCode: HotkeyBinding.controlP.keyCode, flags: [.maskControl], wantsPalette: false)
-        == .pass, "録音していないのにパレットのキーを飲んだ")
     #expect(decide(keyCode: 53, wantsEscape: false) == .pass, "HUD が無いのに esc を飲んだ")
     #expect(decide(keyCode: 53, flags: [.maskCommand]) == .pass, "⌘esc を esc として扱った")
   }
@@ -46,7 +45,6 @@ struct HotkeyDecisionTests {
   func autorepeatIsIgnored() {
     for (keyCode, flags) in [
       (HotkeyBinding.commandShiftSpace.keyCode, CGEventFlags([.maskCommand, .maskShift])),
-      (HotkeyBinding.controlP.keyCode, CGEventFlags([.maskControl])),
       (53, CGEventFlags())
     ] {
       #expect(

@@ -164,7 +164,7 @@ struct MicrophoneTests {
       .appendingPathComponent("vox-microphone-model-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-    try store.save(HotkeySettings(toggleKey: "opt+space", paletteKey: "ctrl+j"))
+    try store.save(HotkeySettings(toggleKey: "opt+space", holdKey: "ctrl+j"))
     let before = try store.contents()
 
     var supplied: MicrophoneSnapshot = .available(
@@ -178,13 +178,13 @@ struct MicrophoneTests {
     #expect(model.microphoneSnapshot == .unavailable, "provider ran during model initialization")
     #expect(calls == 0, "initial microphone query was not deferred")
     model.toggleKey = "cmd+shift+k"
-    model.paletteKey = "ctrl+m"
+    model.holdKey = "ctrl+m"
 
     model.refreshMicrophones()
     #expect(
       model.microphoneSnapshot == supplied && calls == 1, "initial refresh did not use provider")
     #expect(
-      model.toggleKey == "cmd+shift+k" && model.paletteKey == "ctrl+m",
+      model.toggleKey == "cmd+shift+k" && model.holdKey == "ctrl+m",
       "refresh discarded hotkey draft")
     #expect(try store.contents() == before, "refresh wrote preferences")
 
@@ -204,7 +204,7 @@ struct MicrophoneTests {
     model.refreshMicrophones()
     #expect(model.microphoneSnapshot == .unavailable, "unavailable state was lost")
     #expect(
-      model.toggleKey == "cmd+shift+k" && model.paletteKey == "ctrl+m",
+      model.toggleKey == "cmd+shift+k" && model.holdKey == "ctrl+m",
       "later refresh discarded draft")
     #expect(try store.contents() == before, "microphone state changes wrote preferences")
   }

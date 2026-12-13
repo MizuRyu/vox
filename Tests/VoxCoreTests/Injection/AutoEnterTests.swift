@@ -346,10 +346,13 @@ struct AutoEnterTests {
       "ウィンドウが変わったのに確かめずに送った: \(otherWindow)")
   }
 
-  @Test("読み返しで確かめないアプリは、パレットのターミナルの表と同じ")
+  @Test("ターミナル5種は識別子の大文字小文字にかかわらず読み返さない")
   func readsBackFollowsTheTerminalTable() {
     #expect(!AutoEnterGate.readsBack(bundleIdentifier: "com.mitchellh.ghostty"))
     #expect(!AutoEnterGate.readsBack(bundleIdentifier: "com.apple.Terminal"))
+    #expect(!AutoEnterGate.readsBack(bundleIdentifier: "com.cmuxterm.app"))
+    #expect(!AutoEnterGate.readsBack(bundleIdentifier: "com.googlecode.iterm2"))
+    #expect(!AutoEnterGate.readsBack(bundleIdentifier: "dev.warp.Warp-Stable"))
     #expect(AutoEnterGate.readsBack(bundleIdentifier: "com.example.editor"))
     #expect(AutoEnterGate.readsBack(bundleIdentifier: nil))
   }

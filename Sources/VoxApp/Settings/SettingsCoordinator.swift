@@ -8,36 +8,29 @@ final class SettingsCoordinator {
   private let controller: SettingsController
   private let hud: HudPanel
   private let hotkeys: HotkeyMonitor
-  private let palette: PaletteCoordinator
   private weak var lane: SpeechLane?
   private var phase = SettingsPresentationState.Phase.idle
 
   init(
-    controller: SettingsController, hud: HudPanel, hotkeys: HotkeyMonitor,
-    palette: PaletteCoordinator
+    controller: SettingsController, hud: HudPanel, hotkeys: HotkeyMonitor
   ) {
     self.controller = controller
     self.hud = hud
     self.hotkeys = hotkeys
-    self.palette = palette
   }
 
   func connect() {
     controller.onConfigurationChange = { [weak self] configuration in
       guard let self else { return }
       VoxConfig.toggleChord = configuration.toggle
-      VoxConfig.paletteChord = configuration.palette
       hotkeys.toggleChord = configuration.toggle
-      hotkeys.paletteChord = configuration.palette
       hotkeys.hold = configuration.hold
       hud.model.toggleShortcutLabel = configuration.toggle.label
       updateStandby()
     }
     controller.onClose = { [weak self] in
       guard let self else { return }
-      switch controller.focusAfterClosing(
-        paletteOpen: palette.isOpen, textEntryEnabled: VoxConfig.textEntryEnabled) {
-      case .palette: palette.focus()
+      switch controller.focusAfterClosing(textEntryEnabled: VoxConfig.textEntryEnabled) {
       case .hud: hud.makeKeyAgain()
       case .none: break
       }

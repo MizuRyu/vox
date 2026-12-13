@@ -86,13 +86,4 @@ struct ResidentPolicyTests {
       ResidentControlPolicy.shouldShowWindow(for: .reopen, permissionsReady: true),
       "Finder reopen always shows resident controls")
   }
-
-  @MainActor
-  @Test("Resident palette fallback policy")
-  func testResidentPaletteFallbackPolicy() {
-    #expect(!ResidentPalettePolicy.allowsCurrentDirectoryFallback(isBundled: true),
-      "bundle launch never scans its current directory")
-    #expect(ResidentPalettePolicy.allowsCurrentDirectoryFallback(isBundled: false),
-      "CLI keeps current-directory fallback")
-  }
 }

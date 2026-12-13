@@ -11,23 +11,18 @@ Speak, clean it up, paste it as is. A local Japanese voice-input HUD for macOS.
 
 日本語版: [README.md](README.md)
 
-[![Combine Japanese dictation, typed edits, file search and pasting into the original app](images/vox-demo-en.gif)](images/vox-demo-en.mp4)
-
-*Illustrative UI with synthetic data. Click to open the 25-second video with music. Japanese dictation and app labels are shown in Japanese.*
-
 ## Features
 
 - **Real-time display** — what you say appears immediately in a HUD at the bottom of the screen; nothing reaches the target app until you commit
 - **Type while you speak** — edit directly in the HUD. Typed text and new speech segments go at the caret, and recording never stops
-- **File search while speaking (`⌃P` / `@`)** — resolves the target repository from the frontmost editor or terminal and inserts a path into the text; recording continues during the search
 - **Commit in one paste** — press the recording key again to return to the app you started in and insert the whole committed text at once
 - **Runs locally** — uses Haas-ja-v1.0-dialogue Q4_K by default, with Cohere Transcribe 2.0, Nano and Apple available in settings. Only model downloads need a network connection
 - **Filler removal** — rule-based removal of Japanese fillers before insertion; the raw text stays in the local history
 - **Optional auto-Enter** — sends Enter after pasting once the input field reads back as expected; a single setting decides whether it also sends where the field cannot be read
 
-![HUD showing dictated text and a file path while recording](images/hud-example.png)
+![HUD showing dictated text while recording](images/hud-example.png)
 
-*A HUD mock-up built from synthetic sentences and fictional paths. No real speech or third-party app screen is used.*
+*A HUD mock-up built from synthetic sentences. No real speech or third-party app screen is used.*
 
 ## Requirements
 
@@ -78,22 +73,14 @@ To build from source, `just install` places the app in `/Applications/Vox.app` (
 ## Usage
 
 1. Put the caret in the field you want to paste into and press `⌘⇧Space`.
-2. Speak, and watch the text in the HUD. Type into it directly, or insert a path with the file search.
+2. Speak, and watch the text in the HUD. Edit it directly while recording.
 3. Press `⌘⇧Space` again to commit and paste into the original app.
 
 | Key | Action |
 |---|---|
 | `⌘⇧Space` | Start recording / commit and paste |
-| `⌃P`, or type `@` in the HUD | File search |
-| `Enter` in the palette | Insert the path. Expands/collapses folder rows; switches the search target on worktree rows |
-| `Esc` | Close the palette; discard the text on the recording screen |
+| `Esc` | Cancel recording and discard the text |
 | `⌘,` | Open settings while Vox is focused |
-
-The file search toggles between `Changes` and `Tree`. Changes lists modified files first; Tree shows the indexed files as a hierarchy.
-
-![File view showing a fictional project as a folder tree](images/palette-tree.png)
-
-*The real view rendered with fictional file names and contents.*
 
 | When | Do this |
 |---|---|
@@ -109,12 +96,12 @@ Full details on operation, permissions, and limitations are in [docs/usage.md](d
 
 *The app's own settings view, rendered offscreen with synthetic settings and fictional microphone data.*
 
-Open settings from the menu bar item, the gear in the HUD, or `⌘,`. You can change the recording and file-search shortcuts, enable auto-Enter and whether it also sends in terminals, choose whether the committed text stays on the clipboard (on by default), turn on the experimental voice processing, save recordings for debugging (off by default), and review the available microphones. See [docs/usage.md](docs/usage.md#設定) for what each item does.
+Open settings from the menu bar item, the gear in the HUD, or `⌘,`. You can change the recording and hold-to-talk shortcuts, enable auto-Enter and whether it also sends in terminals, choose whether the committed text stays on the clipboard (on by default), turn on the experimental voice processing, save recordings for debugging (off by default), and review the available microphones. See [docs/usage.md](docs/usage.md#設定) for what each item does.
 
 ## Limitations
 
 - Vox does not summarize or rephrase. It only removes fillers, adds question marks and punctuation, and applies dictionary replacements, all by fixed rules.
-- It does not fix every misrecognition. When the target is Orca, Zed, or a terminal, Haas gets up to 12 terms from the latest Claude / Codex conversation in the same folder as hints; Cohere and Apple receive no hints. Dictionary replacements apply to committed text for all four models.
+- It does not fix every misrecognition. Dictionary replacements apply to committed text for all four models.
 - The build is not Developer ID signed or notarized, so the quarantine attribute must be removed once.
 
 ## Development

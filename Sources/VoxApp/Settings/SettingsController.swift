@@ -102,9 +102,9 @@ public final class SettingsController: NSObject, NSWindowDelegate {
     if showPending { show() }
   }
 
-  public func focusAfterClosing(paletteOpen: Bool, textEntryEnabled: Bool)
+  public func focusAfterClosing(textEntryEnabled: Bool)
     -> SettingsPresentationState.FocusDestination {
-    presentation.focusAfterClosing(paletteOpen: paletteOpen, textEntryEnabled: textEntryEnabled)
+    presentation.focusAfterClosing(textEntryEnabled: textEntryEnabled)
   }
 
   public func show() {

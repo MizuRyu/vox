@@ -5,11 +5,6 @@
 //   R17 確定テキストは挿入の成否に関わらず履歴に残す
 //   R18 final を committed に追記する前にフィラーを除去する（HUD 表示と挿入テキストが一致する）
 //   R14 テキスト入力の割り込み。HUD 表示中は HUD が key window で、打った文字が caret 位置に入る
-//
-// M3 で足したもの:
-//   R3/R4 コマンドパレット。⌃P でファイルを選び、Enter で committed にパスを差し込む
-//   T13 HUD に打った `@` も同じ経路でパレットを開く。パスは `@` を打った caret 位置に入る
-//   T22 パレット表示中も音声供給は止めない。開いた時点の淡色だけ締め、差し込みは閉じる時点の末尾
 
 import AppKit
 import Foundation
@@ -20,9 +15,6 @@ final class VoxController {
   private typealias State = SettingsPresentationState.Phase
 
   private let hud = HudPanel()
-  /// T38-b。登録フォルダの常駐索引。起動時に組み、パレットが開いたときに即座に出す。
-  private let indexes = ResidentIndexStore()
-  private let palette: PaletteCoordinator
   private let lane = SpeechLane()
   private let injector = Injector()
   private let hotkeys = HotkeyMonitor()
@@ -49,16 +41,11 @@ final class VoxController {
   private var discardedTranscript = DiscardedTranscript()
   var hasDiscardedText: Bool { discardedTranscript.text != nil }
 
-  /// 未実装 sigil の表示を戻すタスク。HUD の表示都合なので録音 1 回分には含めない。
-  private var sigilNoticeTask: Task<Void, Never>?
-
   init(metrics: MetricsWriter, history: HistoryWriter, settings: SettingsController) {
     self.metrics = metrics
     self.history = history
-    let palette = PaletteCoordinator(hud: hud, indexes: indexes)
-    self.palette = palette
     self.settings = SettingsCoordinator(
-      controller: settings, hud: hud, hotkeys: hotkeys, palette: palette)
+      controller: settings, hud: hud, hotkeys: hotkeys)
   }
 
   func start(enableHotkeys: Bool = true) throws {
@@ -74,15 +61,11 @@ final class VoxController {
     }
     lane.onPreparation = { [weak self] stage in self?.hud.model.preparation = stage }
     lane.onCaptureInterrupted = { [weak self] transport in self?.captureInterrupted(transport: transport) }
-    // T15。IME の変換中の esc は変換のキャンセル、⌃P は変換候補の操作。tap で飲まない。
+    // T15。IME の変換中の esc は変換のキャンセル。tap で飲まない。
     hotkeys.wantsEscape = { [weak self] in
       guard let self, !hud.model.isComposing else { return false }
       return state == .starting || state == .recording
         || (state == .finishing && recording?.autoEnterEnabled == true)
-    }
-    hotkeys.wantsPalette = { [weak self] in
-      guard let self, !hud.model.isComposing else { return false }
-      return state == .recording
     }
     hotkeys.wantsHold = { [weak self] in self?.state == .idle }
     hotkeys.holdOwnsRecording = { [weak self] in self?.recording?.finishesOnRelease == true }
@@ -94,27 +77,8 @@ final class VoxController {
     hotkeys.performTapEnable = { [weak self] action in self?.performHotkeysTapEnable(action) ?? false }
     hotkeys.onTapReenableBlocked = { [weak self] in self?.onHotkeysReenableBlocked?() }
     hotkeys.toggleChord = VoxConfig.toggleChord
-    hotkeys.paletteChord = VoxConfig.paletteChord
-    palette.finalizeSegment = { [weak self] in
-      guard let self, let recording else { return }
-      // why: 起点は頼んだ時刻。締めを待つ間に話した分は、次の無音で区切る対象に残す。
-      let requestedAt = voxNowMilliseconds()
-      await lane.finalizeSegment(reason: .palette)
-      recording.pauseCommit.markCommitted(at: requestedAt)
-    }
-    palette.targetApplication = { [weak self] in self?.recording?.target }
-    palette.onMetric = { [weak self] metric in self?.record(metric) }
-    // T13。HUD のテキスト領域に打った sigil。shouldChangeTextIn からここに来る。
-    // 開くのは 1 hop 遅らせる（テキストビューの変更処理の中でパネルを key にしない）。
-    hud.model.sigilTriggerEnabled = VoxConfig.sigilTriggerEnabled
-    hud.model.onSigil = { [weak self] sigil, range in
-      Task { @MainActor in
-        self?.openPalette(sigil: sigil, atMilliseconds: voxNowMilliseconds(), typedRange: range)
-      }
-    }
     if enableHotkeys { try self.enableHotkeys() }
     settings.listen()
-    indexes.start()
   }
 
   var isHotkeysRunning: Bool { hotkeys.isRunning }
@@ -196,9 +160,6 @@ final class VoxController {
     guard !isShuttingDown else { return }
     isShuttingDown = true
     recording?.task?.cancel()
-    palette.cancelPendingWork()
-    indexes.stop()
-    sigilNoticeTask?.cancel()
     hotkeys.stop()
     await lane.shutdown()
     close()
@@ -212,8 +173,6 @@ final class VoxController {
     switch event {
     case .toggle(let at):
       toggle(at: at)
-    case .palette(let at):
-      openPalette(sigil: .file, atMilliseconds: at, typedRange: nil)
     case .holdBegan(let at):
       // トグルで始めた録音の途中で押しても、その録音の終わり方は変えない。
       guard state == .idle else { return }
@@ -222,12 +181,6 @@ final class VoxController {
     case .holdEnded(let at):
       releaseHold(at: at)
     case .escape:
-      if palette.isOpen {
-        // パレット表示中のEscはファイル検索を閉じる。録音は止めない。
-        // T23。フォルダ選択モードのときだけモードを抜けるだけで済む。
-        palette.escape()
-        return
-      }
       switch state {
       case .starting:
         discardedTranscript.remember(hud.model.transcript.text)
@@ -246,10 +199,6 @@ final class VoxController {
   }
 
   private func toggle(at: Double) {
-    if palette.isOpen {
-      // パレットを出したままトグルされたら、挿入せず閉じてから通常の確定に進む。
-      palette.close(insert: nil, fileNameOnly: false)
-    }
     switch state {
     case .idle:
       begin(toggleOnMilliseconds: at, targetOverride: nil)
@@ -270,38 +219,6 @@ final class VoxController {
       toggle(at: at)
     } else {
       handle(.escape(atMilliseconds: at))
-    }
-  }
-
-  // MARK: M3 コマンドパレット
-
-  private func openPalette(sigil: PaletteSigil, atMilliseconds: Double, typedRange: NSRange?) {
-    guard state == .recording, !palette.isOpen else { return }
-    guard sigil.isImplemented else {
-      showUnimplementedSigil(sigil)
-      return
-    }
-    palette.open(atMilliseconds: atMilliseconds, typedAt: typedRange?.location, selectionLength: typedRange?.length ?? 0)
-  }
-
-  /// `#` `!` `~`。M3 では候補を出せないので、パレットを開かずに状態表示だけ差し替える。
-  private func showUnimplementedSigil(_ sigil: PaletteSigil) {
-    voxLog("sigil_unimplemented \(sigil.rawValue)")
-    hud.model.status = "\(sigil.rawValue) \(sigil.label) は未実装です"
-    sigilNoticeTask?.cancel()
-    sigilNoticeTask = Task { @MainActor in
-      try? await Task.sleep(for: .milliseconds(1200))
-      guard !Task.isCancelled, state == .recording, !palette.isOpen else { return }
-      hud.model.status = "録音中"
-    }
-  }
-
-  private func record(_ metric: PaletteCoordinator.Metric) {
-    switch metric {
-    case .opened: recording?.metrics?.paletteOpenedCount += 1
-    case .targetResolved(let source): recording?.metrics?.paletteTargetSource = source
-    case .closed(let openMilliseconds):
-      recording?.metrics?.paletteOpenMilliseconds = openMilliseconds
     }
   }
 
@@ -362,7 +279,7 @@ final class VoxController {
     settings.beginSession()
     settings.hide()
     state = .starting
-    // R16: 挿入先はここで固定する。編集モードや将来のパレットで HUD が key になっても動かさない。
+    // R16: 挿入先はここで固定する。編集モードで HUD が key になっても動かさない。
     let frontmost = NSWorkspace.shared.frontmostApplication
     let target = targetOverride ?? (ResidentTargetPolicy.isEligible(
       bundleIdentifier: frontmost?.bundleIdentifier) ? frontmost : nil)
@@ -383,10 +300,8 @@ final class VoxController {
           return
         }
         guard proceed(recording) else { close(); return }
-        let vocabularyTask = recording.speechVocabularyTask()
-        defer { vocabularyTask?.cancel() }
         let analyzerStart = try await lane.start(speechEngine: recording.speechEngine, voiceProcessingEnabled: recording.voiceProcessingEnabled,
-          microphoneInput: recording.microphoneInput, recordingWriter: recording.recordingWriter, vocabularyTask: vocabularyTask)
+          microphoneInput: recording.microphoneInput, recordingWriter: recording.recordingWriter)
         recording.metrics?.analyzerStartMilliseconds = analyzerStart
         if recording.captureInterrupted {
           await lane.abort()
@@ -487,9 +402,6 @@ final class VoxController {
     settings.hide()
     settings.endSession()
     stopLevelUpdates()
-    palette.reset()
-    sigilNoticeTask?.cancel()
-    sigilNoticeTask = nil
     hud.model.isRecording = false
     hud.hide()
     recording = nil
@@ -529,7 +441,7 @@ final class VoxController {
     else { return }
     recording.metrics?.pauseCommitCount += 1
     // 締めは待たない（待つとこのループが止まり、HUD の波形も止まる）。
-    Task { @MainActor in await lane.finalizeSegment(reason: .pause) }
+    Task { @MainActor in await lane.finalizeSegment() }
   }
 
   /// ADR-022 / ADR-023。声だけで使う指定の回だけ、黙ったら確定し、話さなければ音を鳴らしてやめる。
@@ -543,7 +455,7 @@ final class VoxController {
     switch policy.action(
       lastSpeechMilliseconds: lane.levels.lastSpeechMilliseconds,
       listeningSince: recording.listeningSince ?? now, now: now, hasText: hasText,
-      hadInput: hud.model.hadInput, paletteBusy: palette.isBusy,
+      hadInput: hud.model.hadInput,
       finalizePendingSince: recording.finalizePendingSince) {
     case .keep: return false
     case .finish:
@@ -579,8 +491,6 @@ extension VoxController {
 
     recording.task = Task { @MainActor in
       do {
-        // パレットを出したまま確定された場合。締めるタスクが走り切ってから finalize する。
-        await palette.awaitPendingFinalize()
         let (finalizedMilliseconds, rawText) = try await lane.finalizeText()
         guard proceed(recording) else { close(); return }
         recording.metrics?.finalizedMilliseconds = finalizedMilliseconds

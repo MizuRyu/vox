@@ -17,7 +17,7 @@ mkdir -p "$data/logs"
 # 5 回の録音: 成功 / 挿入先の変化 / 破棄 / 準備中の Esc（計測なし）/ 開始の失敗。録音の外の行も混ぜる。
 cat >"$data/logs/vox.log" <<'LOG'
 permissions ax_process_trusted=true listen_event_access=true post_event_access=true
-index_rebuilt scope=changes count=1 ms=3 files=10 root=/tmp/example/outside
+haas_standby ready=false
 hotkey toggle_pressed at_ms=1000
 target_app fixed=com.example.editor
 audio_input device="Example Mic" selection=automatic device_id=42 transport=built_in
@@ -26,7 +26,7 @@ result index=1 at_ms=1200 is_final=false committed_length=0 tentative_length=3
 result index=2 at_ms=1300 is_final=true committed_length=5 tentative_length=0
 attachment_saved kind=png bytes=10 path=/tmp/example/x.png
 result index=3 at_ms=1400 is_final=false committed_length=5 tentative_length=2
-palette_target source=terminal root=/tmp/example/repo
+diagnostic root=/tmp/example/data
 hotkey toggle_pressed at_ms=2000
 final_text 合成の本文です text=合成の値
 paste_posted at_ms=2100 key_code=9 modifier_wait_ms=0
@@ -35,7 +35,7 @@ auto_enter result=sent
 metrics_appended {"axis_a_ms":150,"error":null,"first_token_ms":80,"pause_commit_count":1,"target_app":"com.example.editor"}
 history_appended inserted=true error=-
 clipboard_restore done delay_ms=500
-index_rebuilt scope=tracked count=2 ms=5 files=11 root=-
+haas_standby ready=false
 hotkey toggle_pressed at_ms=5000
 target_app fixed=com.example.editor
 hotkey toggle_pressed at_ms=6000
@@ -79,7 +79,7 @@ out="$(python3 "$script" last 5 --dir "$data")"
 contains "$out" 'at_ms=2000' 'the confirming toggle stays in the block'
 contains "$out" 'clipboard_restore done' 'a block ends at clipboard_restore'
 contains "$out" 'discarded' 'a discarded recording is a block'
-lacks "$out" 'index_rebuilt' 'lines outside recordings are dropped'
+lacks "$out" 'haas_standby' 'lines outside recordings are dropped'
 lacks "$out" 'permissions' 'lines before the first recording are dropped'
 headings=0
 while IFS= read -r line; do

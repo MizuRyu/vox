@@ -2,7 +2,7 @@
 
 コマンドはリポジトリのルートで実行します。
 
-最終確認日: 2026-11-01
+最終確認日: 2026-12-14
 
 ## 環境
 
@@ -46,7 +46,8 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 | コマンド | 対象 |
 |---|---|
 | `swift build --product Vox` | アプリ本体のビルド。起動しない |
-| `swift test --no-parallel`（VoxCoreTests / VoxAppTests） | 文字順序・編集・フィラー・検索・直列化・送出手順（VoxCore）と、設定の保存・HUD の描画・pasteboard・パレットの再描画・常駐（VoxApp） |
+| `swift test --no-parallel`（VoxCoreTests / VoxAppTests） | 文字順序・編集・フィラー・パス整形・直列化・送出手順（VoxCore）と、設定の保存・HUD の描画・pasteboard・常駐（VoxApp） |
+| `swift test --no-parallel --filter 'symbolsAreLiteralInput\|ignoresLegacyPaletteKey\|controlPPassesThrough'` | 記号の直接入力・旧設定の読み込みと再保存・既定での ⌃P の通過 |
 | `swift test --no-parallel --filter 'HudPlacementTests\|rememberHudPosition'` | HUD の保存位置の復元・画面端でのリサイズ・位置記憶設定の読み書きと初期化 |
 | `swift test --no-parallel --filter 'StoreTests'` | 一部だけを走らせる例。`--filter` は型名・テスト名の正規表現 |
 | `swift test --no-parallel --filter 'DiscardedTranscriptTests\|discardedTextMenuItems\|discardedTextRecordingStart'` | 破棄本文の保持、メニューの表示・有効状態・操作、再開時の対象と HUD 本文・カーソルの初期化 |
@@ -54,11 +55,7 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 | `swift test --no-parallel --filter 'MicrophoneInputTests\|MicrophoneTests\|InputConfigurationTests\|SettingsViewTests\|recordingSessionSnapshot'` | 入力選択・設定の保存と固定・合成 Audio Unit の構成検証・全選択肢のオフスクリーン描画。マイクを開かない |
 | `just tooling-test` | pre-commit フック・配布・署名の隔離検査と、skill のスクリプト（`vox-add-dictionary` の `dictionary.py`、`vox-debug` の `voxlog.py`、`vox-input-habits` の `habits.py`）を合成データで叩く `Tests/Tooling/*-script-tests.sh` |
 
-検査は Swift Testing の testTarget 2 本です（ADR-013）。`--no-parallel` を付けるのは、
-並列だと実プロセスの取り消しを待つ 1 件と開いているウィンドウ数を見る 2 件（HUD の本文とパレットの再描画）が、
-1 プロセスを共有する他の検査に干渉されて落ちるためです。
-pasteboard とパレットの検査は API の意味を確かめるもので、他アプリへの実際の貼り付けまで
-保証するものではありません。
+検査は Swift Testing の testTarget 2 本です（ADR-013）。実プロセスの取り消しや、HUDのオフスクリーン検査でのウィンドウ数に、同じプロセスの別の検査が影響しないよう `--no-parallel` を指定します。pasteboardの検査では他アプリへの実際の貼り付けは行いません。
 
 ### 音声認識の逐次出力の検査
 
@@ -98,11 +95,11 @@ VOX_ENGINE_REPLAY_AUDIO="$PWD/z-ai/2026-10-28-speech-streaming-check/input.aiff"
 
 `OK: engine_replay engine=... first_ms=... max_gap_ms=... finalize_ms=... updates=...` の1行で、表示が変わった初出・最大空白・入力終了後の確定待ちを報告します。wav のフレーム数と JSON のモデル名も検査し、一時録音は削除します。認識本文を出力しません。HaasとCohereの `segments` は確定した音声窓の区間なので、Apple の語ごとの時刻と同じ粒度としては比較しません。
 
-### VADとセッション用語
+### 発話検出と認識ワーカー
 
 `HaasWorkerTests.cpuOnlyVADStartup`は`VOX_VAD_LIBRARY`と`VOX_VAD_MODEL`を指定して任意実行する。実ライブラリの登録デバイスがCPUの1つだけであることと、モデル読み込みの成功・失敗の両方でMetalの環境設定が戻ることを検査する。実行例: `swift test --filter HaasWorkerTests/cpuOnlyVADStartup`。別プロセスのHaas認識はMetalを使う。
 
-診断ログの`haas_prepared`は、再利用の有無と準備時間を記録する。新規起動では`assets_ms`（取得・SHA256検証）/ `vad_ms` / `worker_ms` / `total_ms`、再利用では`total_ms`を出す。`voxlog.py summary`の`prepare_ms`は`analyzer_start_ms - toggle_on_ms`で算出し、保存形式はschema 7のまま変えない。発話開始後の`first_token_ms`とは分けて見る。
+診断ログの`haas_prepared`は、再利用の有無と準備時間を記録する。新規起動では`assets_ms`（取得・SHA256検証）/ `vad_ms` / `worker_ms` / `total_ms`、再利用では`total_ms`を出す。`voxlog.py summary`の`prepare_ms`は`analyzer_start_ms - toggle_on_ms`で算出する。発話開始後の`first_token_ms`とは分けて見る。
 
 取得済みのモデルだけで準備時間を測る場合は、`VOX_HAAS_STARTUP_PROBE=1 swift test --no-parallel --filter HaasWorkerTests/startupTiming`を使う。ワーカーの新規起動・再利用・終了を3回ずつ行い、マイクとVox本体は起動しない。初回のSHA256検証と、同じアプリの起動中にファイルが変わっていない場合の検証再利用を区別する。初回の検証とモデル読み込みは起動時の先読みへ移るが、その処理時間自体がなくなるわけではない。
 
@@ -110,15 +107,15 @@ VOX_ENGINE_REPLAY_AUDIO="$PWD/z-ai/2026-10-28-speech-streaming-check/input.aiff"
 
 `HaasRecognizerTests`は先読みと録音開始の重複防止、完了後の準備表示抑止、中止、Appleへの切り替え・終了時の解放、破棄後の状態分離を検査する。`HaasAssetVerifierTests.cachedPreparationDoesNotDownload`は先読みで未取得ファイルをダウンロードしないことを検査する。
 
-`HaasAssetVerifierTests`は同サイズ・同更新日時に戻したファイルの改変も拒否することを検査する。`PreparationViewTests`は準備の各段階をライト・ダークでオフスクリーン描画する。`VOX_HUD_PREPARATION_OUTPUT`に一時フォルダを指定すると合成した画面例を保存する。`SigilEscapeTests`は`@`の復元、選択範囲、検索中の音声、ショートカットからの検索、ファイルの確定を検査する。
+`HaasAssetVerifierTests`は同サイズ・同更新日時に戻したファイルの改変も拒否することを検査する。`PreparationViewTests`は準備の各段階をライト・ダークでオフスクリーン描画する。`VOX_HUD_PREPARATION_OUTPUT`に一時フォルダを指定すると合成した画面例を保存する。
 
-`SpeechGateTests` / `SpeechVocabularyTests` / `SessionVocabularyTests`は発話区間の再認識抑止、会話本文だけからの抽出、フォルダ・期限・並行セッション・読み取り上限を検査する。`HaasWorkerTests.sessionKeywords`と`HaasRecognizerTests.keywordCorrectionAtCommit`は、ヒントを確定時だけ使い、次の録音へ持ち越さないことを検査する。
+`SpeechGateTests` は同じ発話区間の再認識を抑止することを検査する。`HaasWorkerTests.recognitionRequestFields` はHaasとCohereの認識要求が `type`、`id`、`sample_rate` の3項目であることを検査する。
 
 `HaasPreviewScheduleTests`は空結果の200ms周期、表示中の500ms周期、強制確定後の200ms周期を境界時刻で検査する。`HaasRecognizerTests.partialThenCachedFinal`は連続する2区間の初回表示と、確定時の結果再利用を検査する。
 
-`HaasRecognizerTests.speechEndpointCommitsPreview`は音量床を待たないVAD終端の確定、`parallelVocabularyPreparation` / `cancelVocabularyPreparation`はモデルと用語の並行準備・中止を検査する。`boundedWindowsCoverAllFrames`は12秒区切りの音声と時刻を保ち、途中を文末扱いしないことも確認する。`QuestionMarkTests`はHaasの文末補完と既存約物・途中の節の保護、`FillerTests` / `SectionTests.hesitationKeepsTypedTail`は表記・引用・返事・除去後の手入力を検査する。
+`HaasRecognizerTests.speechEndpointCommitsPreview`は音量床を待たないVAD終端の確定を検査する。`boundedWindowsCoverAllFrames`は12秒区切りの音声と時刻を保ち、途中を文末扱いしないことも確認する。`QuestionMarkTests`はHaasの文末補完と既存約物・途中の節の保護、`FillerTests` / `SectionTests.hesitationKeepsTypedTail`は表記・引用・返事・除去後の手入力を検査する。
 
-診断ログ`speech_vocabulary`には供給のstatus / count / elapsed_msだけを出す。`pause_commit_count`にはHaas自身のVADによる確定も加える。録音時刻のschemaは変えない。
+`pause_commit_count`にはHaas自身のVADによる確定も加える。録音時刻のschemaは変えない。
 
 `HaasWorkerTests.realSpeechGate`は任意実行。`VOX_VAD_AUDIO_ROOT`に16kHz・Int16・monoの合成wavのフォルダ、`VOX_VAD_LIBRARY`に固定版ライブラリ、`VOX_VAD_MODEL`にSilero重みを指定する。雑音28本を`noise-*.wav`、発話を`haas.wav` / `house.wav` / `transcriber.wav` / `api.wav` / `ledger.wav`、小声を`*-quiet.wav`、短い返事を`short-*.wav`として置く。発話検出は実モデル、認識器の応答は合成の固定値にして、雑音で認識要求が出ないことを検査する。マイク・本体・実際の発話は使わず、`OK: vad_stream noise=... speech=...`の1行で件数を出す。
 
@@ -145,7 +142,7 @@ swift run Vox
 起動元のターミナルにマイク・アクセシビリティ・入力監視の権限が必要です。
 **開発エージェントは本体を起動しません。** マイク・イベント監視・実キー送出の確認は利用者が行います。
 
-`--repo /path/to/repository` で検索対象が自動解決できない場合のフォールバックを指定できます。録音・ファイル検索キーは HUD の歯車、または Vox にフォーカスがあるときの `⌘,` で変更できます。明示した `--toggle-key` / `--palette-key` は保存値より優先し、その起動中は画面で編集できません。キーや他のオプションは `Sources/VoxApp/Launch/Options.swift` の `usage()` にあります。
+録音キーは HUD の歯車、または Vox にフォーカスがあるときの `⌘,` で変更できます。明示した `--toggle-key` は保存値より優先し、その起動中は画面で編集できません。キーや他のオプションは `Sources/VoxApp/Launch/Options.swift` の `usage()` にあります。
 
 設定画面では Vox のマイクを選択し、macOS の既定入力と入力デバイス一覧を確認できます。開くたびと「更新」で行う情報取得は CoreAudio の property 読取りだけで、マイク権限の要求や録音開始はしません。表示用の一覧は保存せず、`microphone_input` に選択方式と個別指定時の UID だけを保存します。
 
@@ -160,8 +157,6 @@ swift run Vox
 | Haas のモデルとワーカー | `~/Library/Application Support/vox/models/haas-v1-q4/`（固定版の認識・VAD重みとワーカー、SHA256検証。録音の回収とは別） |
 | ホットキー設定 | `~/Library/Application Support/vox/settings.json`（schema 1、ファイル権限 0600） |
 | 確定テキストの履歴 | `~/Library/Application Support/vox/history.jsonl` |
-| 最近使った検索フォルダ | `~/Library/Application Support/vox/folders.json`（schema 1、上限 20 件、ファイル権限 0600） |
-| 登録フォルダの常駐索引 | メモリだけ（ディスクに残さない。上限 20 件 × 20,000 件。診断ログの `index_resident` / `index_rebuilt` / `index_evicted` は件数と所要時間だけ） |
 | HUD に貼った画像 | `~/Library/Application Support/vox/attachments/<日付>/<時刻>-<連番>.<拡張子>`（0600。起動時に 7 日・合計 500MiB で回収） |
 | 保存した録音（設定「録音を保存する」がオンの回だけ） | `~/Library/Application Support/vox/recordings/<日付>/<時刻>-<連番>.wav` と同名の `.json`（0600。起動時に 7 日・合計 500MiB を組で回収） |
 | 韻律の試作のデータ（読み分けの録音・ラベル・学習した重み・評価） | `~/Library/Application Support/vox/prosody/`（0700。`VOX_PROSODY_DATA` で替えられる。ADR-029） |
@@ -169,7 +164,7 @@ swift run Vox
 | アプリの計測 | `benchmarks/m1/metrics.jsonl`（Git 対象外） |
 | M0 の音声・モデル・結果 | `benchmarks/m0/audio/`、`models/`、`results/`（Git 対象外） |
 
-診断ログへの発話本文は既定オフです。`--log-text` を明示した場合だけ確定本文が残ります。破棄した本文から再開した回の確定本文は、この指定時も診断ログから除外します。履歴保存は別機能として継続します。履歴・計測・検索フォルダのファイルは regular file・所有者・リンク数を検証して 0600 で開きます（`folders.json` は追記ではなく全文の書き直しです）。既存の共有親ディレクトリの権限は変更しません。診断ログ（`vox/logs/vox.log`）は、`vox` と `logs` の所有者が自分であれば、ほかのツールが 0755 で作っていても 0700 に締めて書きます。不要な履歴・ログは本体を停止してから該当ファイルを削除できます。
+診断ログへの発話本文は既定オフです。`--log-text` を明示した場合だけ確定本文が残ります。破棄した本文から再開した回の確定本文は、この指定時も診断ログから除外します。履歴保存は別機能として継続します。履歴・計測のファイルは regular file・所有者・リンク数を検証して 0600 で開きます。既存の共有親ディレクトリの権限は変更しません。診断ログ（`vox/logs/vox.log`）は、`vox` と `logs` の所有者が自分であれば、ほかのツールが 0755 で作っていても 0700 に締めて書きます。不要な履歴・ログは本体を停止してから該当ファイルを削除できます。
 
 クリップボードの受領通知は第三者の読み取りでも立つため、履歴の `inserted` は受領通知だけでは true にしません。履歴の表示は末尾 1 MiB を上限にし、先頭の不完全行は除きます。省略があればその旨を表示し、全件数を推測しません。未検証の挿入は「挿入未確認」と表示します。軸 A は従来どおり受領通知までの値で、相手アプリの挿入・送信成功とは区別します。
 
@@ -193,9 +188,9 @@ swift run Vox
 
 `input_target_changed_*` の 3 つは診断ログの `injection_rejected` 行にも出ます。同じ行に確定時の前面アプリの bundle identifier と、開始時・確定時の AX role / subrole が付きます。本文・値・タイトルは読みません。
 
-現在の計測はschema 7で、認識したモデルを `speech_model` に記録します。現行の識別子は[音声認識の設定表](usage.md#音声認識)に記載しています。既存の計測行には当時使用したランタイムの識別子が残ります。旧行にこの項目がなければAppleとして扱います。録音JSONはschema 3で同じ項目を持ちます。
+現在の計測はschema 8の22項目で、認識したモデルを `speech_model` に記録します。現行の識別子は[音声認識の設定表](usage.md#音声認識)に記載しています。既存の計測行には当時使用したランタイムの識別子が残ります。旧行にこの項目がなければAppleとして扱います。録音JSONはschema 3で同じ項目を持ちます。
 
-schema 6では発話後の無音で本体が区切った回数 `pause_commit_count` を追加しました（[ADR-020](adr/020-pause-triggered-segment-commit.md)）。schema 5では `palette_resume_ms` を廃止し、パレット表示時間を `palette_open_ms` に変更しました。過去のJSONLを集計するときはschemaとモデル識別子を確認してください。
+schema 6では発話後の無音で本体が区切った回数 `pause_commit_count` を追加しました（[ADR-020](adr/020-pause-triggered-segment-commit.md)）。schema 8では廃止機能の計測3項目を削除しました。過去のJSONLを集計するときはschemaとモデル識別子を確認してください。
 
 ## 配布物と署名
 
@@ -253,8 +248,8 @@ README の画像を更新する場合は `swift run vox-doc-images` で合成デ
 | 場所 | 役割 |
 |---|---|
 | `Sources/Vox/` | 起動物。`main.swift` だけ |
-| `Sources/VoxApp/` | macOS 層。録音セッション、音声入力、HUD、パレット、設定画面、常駐 UI、起動手順 |
-| `Sources/VoxCore/` | UI に依存しない文字列・検索・履歴・計測のロジック |
+| `Sources/VoxApp/` | macOS 層。録音セッション、音声入力、HUD、設定画面、常駐 UI、起動手順 |
+| `Sources/VoxCore/` | UI に依存しない文字列・履歴・計測のロジック |
 | `Tests/` | 設定・コア・オフスクリーン検査・検査ツールのテスト |
 | `scripts/` | ビルドと配布 |
 | `benchmarks/` | M0 ベンチの別 package。ハーネス本体、検査、音声準備・データ取得・結果集計のスクリプト |

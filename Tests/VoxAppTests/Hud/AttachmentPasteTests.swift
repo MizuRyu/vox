@@ -91,10 +91,10 @@ struct AttachmentPasteTests {
     #expect(mode?.intValue == 0o600, "添付が非公開で書かれていない")
     #expect(
       TranscriptImagePaste.result(
-        for: .saved(path), repositoryRoot: nil, homeDirectory: NSHomeDirectory())
+        for: .saved(path), homeDirectory: NSHomeDirectory())
         == .insert(
           FilePathFormat.display(
-            path: path, repositoryRoot: nil, homeDirectory: NSHomeDirectory())),
+            path: path, homeDirectory: NSHomeDirectory())),
       "差し込む文字列が保存先のパスと違う")
   }
 
@@ -123,7 +123,7 @@ struct AttachmentPasteTests {
       (try? FileManager.default.contentsOfDirectory(atPath: store.root.path)) == nil,
       "断った画像でフォルダを作った")
     #expect(
-      TranscriptImagePaste.result(for: .failed, repositoryRoot: nil, homeDirectory: "/Users/vox")
+      TranscriptImagePaste.result(for: .failed, homeDirectory: "/Users/vox")
         == .notice(TranscriptImagePaste.saveFailedNotice), "失敗の文言が違う")
   }
 
