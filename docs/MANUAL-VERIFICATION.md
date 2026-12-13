@@ -204,6 +204,15 @@
 | **期待結果** | コメント行が元の位置にあり、追加した行が末尾にある。貼り付けた本文では右側の表記に置き換わっている。既にある表記を入れると「「<表記>」はすでにあります。」が出て、ファイルは変わらない |
 | **自動化済み** | `swift test --filter "DictionaryDocumentTests"`（行の位置・往復・重複と空の拒否）、`swift test --filter "SettingsViewTests"`（表の行と列見出し・追加・重複・削除・外での変更・書けない辞書）、`swift test --filter "DictionaryStoreTests"`（0600 の書き込み・上限・リンクの拒否） |
 
+### DICT-04 辞書の語中置換を防ぎ、削除後の読点を整理する
+
+| 項目 | 内容 |
+|---|---|
+| **前提** | 合成データの辞書に「スキル」→「skill」、`ai` → `AI`、「なんか」→ 空欄を登録する |
+| **手順** | `DictionaryTests` で辞書単体とフィラー除去オン・オフの確定処理を検査する |
+| **期待結果** | 「スキルセット」と `mail`、引用・コード・URL内の語を維持する。「なんか、これは、なんか、違う」は「これは、違う」になる |
+| **自動化済み** | `DictionaryTests.katakanaBoundaries`、`asciiBoundaries`、`protectedSpans`、`dictionaryDeletionCommas` |
+
 ## PASTE — 元アプリへの貼り付け
 
 ### PASTE-01 元のアプリへ貼り付けられる

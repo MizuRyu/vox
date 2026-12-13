@@ -11,7 +11,7 @@ Sources/
   VoxCore/               判定と変換、ファイルの安全な入出力。UI・プロセス起動・AppKit を持たない
     Audio/               マイクの値型、入力選択、接続方式の分類
     Attachments/         貼った画像の振り分け、ファイル名、回収の判定
-    Transcript/          本文モデル、キャレット、フィラー除去、貼り付けたパスの整形、確定位置、HUD の配置計算
+    Transcript/          本文モデル、キャレット、辞書置換・フィラー除去・句読点整理と共通の保護区間判定、貼り付けたパスの整形、確定位置、HUD の配置計算
     Injection/           貼り付け前後の安全判定、自動 Enter、アクティベーション方針
     Settings/            設定の形式と検証、ショートカット表記、権限チェックリストの状態
     Resident/            常駐の状態機械と表示文言、アプリ自身の bundle identifier、メニューバー項目の診断行
@@ -79,7 +79,7 @@ images/                  README の画面例（合成データ）と再生成の
 |---|---|
 | Audio/ | AudioTransport, MicrophoneInput（MicrophoneDevice / MicrophoneOutput を含む）, HaasAudioWindow, HaasPreviewSchedule, SpeechGate |
 | Attachments/ | AttachmentPaste, AttachmentImageKind, AttachmentFileName, AttachmentRetention |
-| Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, FilePathFormat, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand, HudPlacement |
+| Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, ProtectedSpans, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, FilePathFormat, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand, HudPlacement |
 | Injection/ | InjectionSafety, AutoEnter, TerminalAutoEnter, ActivationPolicy |
 | Settings/ | HotkeySettings, HotkeyBinding, SettingsPresentationState, SetupPermissions |
 | Resident/ | ResidentPolicy, StatusItemDiagnostics, ExternalCommand, ExecutableIntegrity |

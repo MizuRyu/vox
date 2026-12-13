@@ -1,4 +1,4 @@
-// 辞書による表記の置換。規則は ADR-019 の表が正。
+// 辞書による表記の置換。規則は仕様 05 を参照。
 // AppKit にも Speech にも依存しない純粋関数として置く（テストから直接叩けるように）。
 //
 // 適用位置は「セグメントの final を committed に追記する直前、フィラー除去の前」。
@@ -83,23 +83,42 @@ public enum DictionaryPass {
     guard !table.entries.isEmpty, !text.isEmpty else { return text }
     let candidates = table.entries.map { (from: Array($0.from), to: $0.to) }
     let source = Array(text)
-    var output = ""
-    var index = 0
-
-    while index < source.count {
-      if let match = candidates.first(where: { matches($0.from, in: source, at: index) }) {
-        output += match.to
-        index += match.from.count
-        continue
+    let output = ProtectedSpans.transformOutside(source) { range, output in
+      var index = range.lowerBound
+      while index < range.upperBound {
+        let remaining = source[index..<range.upperBound]
+        if let match = candidates.first(where: { matches($0.from, in: source, remaining: remaining) }) {
+          output.append(contentsOf: match.to)
+          index += match.from.count
+        } else {
+          output.append(source[index])
+          index += 1
+        }
       }
-      output.append(source[index])
-      index += 1
     }
-    return output
+    return String(output)
   }
 
-  private static func matches(_ word: [Character], in source: [Character], at index: Int) -> Bool {
-    guard index + word.count <= source.count else { return false }
-    return Array(source[index..<(index + word.count)]) == word
+  private static func matches(_ word: [Character], in source: [Character], remaining: ArraySlice<Character>) -> Bool {
+    guard remaining.starts(with: word) else { return false }
+    guard let kind = WordKind(word[0]), word.allSatisfy({ WordKind($0) == kind }) else { return true }
+    // 直前の語が置換・削除済みでも、連結は元の表記で判定する。
+    let start = remaining.startIndex
+    let end = start + word.count
+    if start > 0, WordKind(source[start - 1]) == kind { return false }
+    return end == source.count || WordKind(source[end]) != kind
+  }
+
+  private enum WordKind {
+    case katakana
+    case asciiAlphanumeric
+
+    init?(_ character: Character) {
+      switch character {
+      case "ァ"..."ヺ", "ー"..."ヿ", "ｦ"..."ﾝ": self = .katakana
+      case _ where character.isASCII && (character.isLetter || character.isNumber): self = .asciiAlphanumeric
+      default: return nil
+      }
+    }
   }
 }

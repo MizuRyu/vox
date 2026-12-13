@@ -47,6 +47,7 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 |---|---|
 | `swift build --product Vox` | アプリ本体のビルド。起動しない |
 | `swift test --no-parallel`（VoxCoreTests / VoxAppTests） | 文字順序・編集・フィラー・パス整形・直列化・送出手順（VoxCore）と、設定の保存・HUD の描画・pasteboard・常駐（VoxApp） |
+| `swift test --no-parallel --filter 'DictionaryTests\|FillerTests\|QuestionMarkTests'` | 辞書の文字種境界、引用・コード・URLの保護、フィラー除去の有無と句読点の整理 |
 | `swift test --no-parallel --filter 'symbolsAreLiteralInput\|ignoresLegacyPaletteKey\|controlPPassesThrough'` | 記号の直接入力・旧設定の読み込みと再保存・既定での ⌃P の通過 |
 | `swift test --no-parallel --filter 'HudPlacementTests\|rememberHudPosition'` | HUD の保存位置の復元・画面端でのリサイズ・位置記憶設定の読み書きと初期化 |
 | `swift test --no-parallel --filter 'StoreTests'` | 一部だけを走らせる例。`--filter` は型名・テスト名の正規表現 |

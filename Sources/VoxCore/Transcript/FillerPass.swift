@@ -50,7 +50,6 @@ public enum FillerPass {
     return entries.map { (Array($0.0), $0.1) }.sorted { $0.0.count > $1.0.count }
   }()
 
-  private static let quotePairs: [Character: Character] = ["「": "」", "『": "』", "`": "`", "\"": "\""]
   private static let commas: Set<Character> = ["、", "，"]
   private static let terminators: Set<Character> = ["。", "！", "？", "．", "!", "?"]
   private static let spaces: Set<Character> = [" ", "\u{3000}", "\t", "\n"]
@@ -65,30 +64,23 @@ public enum FillerPass {
   /// フィラーを除去し、続けて連続する読点・句点・空白を 1 つに畳む。
   public static func remove(from text: String) -> FillerRemoval {
     let source = Array(text)
-    var kept: [Character] = []
     var removed = 0
     var hadReply = false
-    var quotes: [Character] = []
-    var backtickCount = 0
-    var index = 0
-
-    while index < source.count {
-      if let nextIndex = copyProtectedSpan(in: source, from: index, into: &kept, quotes: &quotes, backtickCount: &backtickCount) {
-        index = nextIndex
-        continue
-      }
-      if quotes.isEmpty, backtickCount == 0, let match = match(in: source, at: index, kept: kept) {
-        let wasSentenceStart = isSentenceStart(kept)
+    let kept = ProtectedSpans.transformOutside(source) { range, kept in
+      var index = range.lowerBound
+      while index < range.upperBound {
+        guard let match = match(in: source, at: index, kept: kept) else {
+          kept.append(source[index])
+          index += 1
+          continue
+        }
         removed += 1
         hadReply = hadReply || match.isReply
         index += match.length
-        if wasSentenceStart {
+        if isSentenceStart(kept) {
           index = skipTrailingTerminators(in: source, from: index)
         }
-        continue
       }
-      kept.append(source[index])
-      index += 1
     }
 
     let cleaned = collapse(kept)
@@ -134,61 +126,6 @@ public enum FillerPass {
     index < source.count ? source[index] : nil
   }
 
-  /// 引用・複数バッククォート・URL をそのまま写し、次の走査位置を返す。保護対象外なら nil。
-  private static func copyProtectedSpan(
-    in source: [Character], from index: Int, into output: inout [Character],
-    quotes: inout [Character], backtickCount: inout Int
-  ) -> Int? {
-    let ch = source[index]
-    if backtickCount > 0 {
-      let run = countBackticks(in: source, from: index)
-      if run == backtickCount { backtickCount = 0 }
-      let step = max(run, 1)
-      output.append(contentsOf: source[index..<(index + step)])
-      return index + step
-    }
-    if quotes.isEmpty, ch == "`" {
-      let run = countBackticks(in: source, from: index)
-      backtickCount = run
-      output.append(contentsOf: source[index..<(index + run)])
-      return index + run
-    }
-    if quotes.isEmpty, let urlEnd = urlEndIndex(in: source, from: index) {
-      output.append(contentsOf: source[index..<urlEnd])
-      return urlEnd
-    }
-    if let closing = quotePairs[ch], quotes.last != ch {
-      quotes.append(closing)
-      output.append(ch)
-      return index + 1
-    }
-    if quotes.last == ch {
-      quotes.removeLast()
-      output.append(ch)
-      return index + 1
-    }
-    return nil
-  }
-
-  private static func countBackticks(in source: [Character], from start: Int) -> Int {
-    var count = 0
-    while start + count < source.count, source[start + count] == "`" {
-      count += 1
-    }
-    return count
-  }
-
-  private static func urlEndIndex(in source: [Character], from start: Int) -> Int? {
-    let prefixes = [Array("https://"), Array("http://")]
-    guard prefixes.contains(where: { start + $0.count <= source.count && Array(source[start..<(start + $0.count)]) == $0 })
-    else { return nil }
-    var end = start
-    while end < source.count, !spaces.contains(source[end]) {
-      end += 1
-    }
-    return end
-  }
-
   /// 文頭フィラー直後の空白＋文末記号を読み飛ばす（例: `あー !次に進みます。`）。
   private static func skipTrailingTerminators(in source: [Character], from start: Int) -> Int {
     var cursor = start
@@ -232,32 +169,27 @@ public enum FillerPass {
   /// 連続する読点・句点・空白を 1 つに畳み、文頭に残ったものは落とす。
   /// 畳んだ結果は句点 > 読点 > 空白 の順に強いものを残す（「。、」→「。」）。
   private static func collapse(_ characters: [Character]) -> String {
-    var output: [Character] = []
-    var quotes: [Character] = []
-    var backtickCount = 0
-    var index = 0
-    while index < characters.count {
-      if let nextIndex = copyProtectedSpan(in: characters, from: index, into: &output, quotes: &quotes, backtickCount: &backtickCount) {
-        index = nextIndex
-        continue
-      }
-      guard quotes.isEmpty, backtickCount == 0, isCollapsible(characters[index]) else {
-        output.append(characters[index])
-        index += 1
-        continue
-      }
-      var run: [Character] = []
-      while index < characters.count, isCollapsible(characters[index]) {
-        run.append(characters[index])
-        index += 1
-      }
-      guard !output.isEmpty else { continue }  // 文頭に残った読点・句点・空白は落とす
-      if let period = run.first(where: { terminators.contains($0) }) {
-        output.append(period)
-      } else if let comma = run.first(where: { commas.contains($0) }) {
-        output.append(comma)
-      } else if let space = run.first {
-        output.append(space)
+    let output = ProtectedSpans.transformOutside(characters) { range, output in
+      var index = range.lowerBound
+      while index < range.upperBound {
+        guard isCollapsible(characters[index]) else {
+          output.append(characters[index])
+          index += 1
+          continue
+        }
+        let start = index
+        while index < range.upperBound, isCollapsible(characters[index]) {
+          index += 1
+        }
+        guard !output.isEmpty else { continue }  // 文頭に残った読点・句点・空白は落とす
+        let run = characters[start..<index]
+        if let period = run.first(where: { terminators.contains($0) }) {
+          output.append(period)
+        } else if let comma = run.first(where: { commas.contains($0) }) {
+          output.append(comma)
+        } else {
+          output.append(characters[start])
+        }
       }
     }
     return String(output)

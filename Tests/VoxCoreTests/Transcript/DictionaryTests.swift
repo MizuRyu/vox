@@ -1,4 +1,4 @@
-// DictionaryPass の規則テスト。規則は ADR-019 が正。
+// DictionaryPass の規則テスト。規則は仕様 05 を参照。
 // 表の各行（最長一致、再走査しない、右辺が空、当たらない）と、
 // パース（落とす行と 1 始まりの行番号）を固定する。入力は利用者が書く TSV そのままの形で、
 // 合成テキストだけを使う。
@@ -28,6 +28,56 @@ struct DictionaryTests {
     let table = DictionaryTable(contents: "オルカ\tOrca")
     #expect(DictionaryPass.apply(to: "オルカを開く", table: table) == "Orcaを開く")
     #expect(DictionaryPass.apply(to: "開くのはオルカ", table: table) == "開くのはOrca")
+  }
+
+  @Test("カタカナと長音符が前後に続く語の一部は置換しない")
+  func katakanaBoundaries() {
+    let table = DictionaryTable(contents: "スキル\tskill\nジェミニ\tgemini\nキー\tkey")
+    let text = "スキルセット、マイスキル、ジェミニー、キーコード、スキル・キーとジェミニ"
+    #expect(DictionaryPass.apply(to: text, table: table) == "スキルセット、マイスキル、ジェミニー、キーコード、skill・keyとgemini")
+  }
+
+  @Test("ASCII英数字の連続部分は置換せず、日本語や記号との境界では置換する")
+  func asciiBoundaries() {
+    let table = DictionaryTable(contents: "ai\tAI\na1\tA1")
+    let text = "mail ai2 3ai Xa1 a1Z ai_a1とai"
+    #expect(DictionaryPass.apply(to: text, table: table) == "mail ai2 3ai Xa1 a1Z AI_A1とAI")
+    #expect(DictionaryPass.apply(to: "ai\u{20DD}ai", table: table) == "ai\u{20DD}AI")
+  }
+
+  @Test("漢字、ひらがな、混在表記は語中でも置換する")
+  func otherSpellings() {
+    let table = DictionaryTable(contents: "松尾\t末尾\nかな\t仮名\nアA\t混在")
+    #expect(DictionaryPass.apply(to: "新松尾町とひらかなとカアAB", table: table) == "新末尾町とひら仮名とカ混在B")
+  }
+
+  @Test("引用、コード、URLの中と境界をまたぐ辞書項目を保護する", arguments: [true, false])
+  func protectedSpans(fillerRemovalEnabled: Bool) {
+    let table = DictionaryTable(contents: "松尾\t末尾\n松尾「\t誤り\nなんか\t\nai\tAI")
+    let protected = "「松尾『なんか』えっと、、」\"松尾\"`松尾`"
+    let code = "``松尾`えっと、、松尾``"
+    let urls = "https://example.test/ai?松尾=なんか http://example.test/松尾"
+    let text = "松尾\(protected)と\(code)と\(urls) 松尾です"
+    let expected = "末尾\(protected)と\(code)と\(urls) 末尾です"
+    #expect(DictionaryPass.apply(to: text, table: table) == expected)
+    expect(CommittedText.clean(text, dictionary: table, fillerRemovalEnabled: fillerRemovalEnabled,
+      completingSentence: true), expected + "。", 0)
+  }
+
+  @Test("閉じていない引用・コードは確定差分の末尾まで保護する", arguments: ["「松尾", "``松尾`松尾"])
+  func unfinishedSpans(suffix: String) {
+    let table = DictionaryTable(contents: "松尾\t末尾")
+    let text = "松尾\(suffix)えっと、、です"
+    expect(CommittedText.clean(text, dictionary: table, fillerRemovalEnabled: true, completingSentence: true),
+      "末尾\(suffix)えっと、、です", 0)
+  }
+
+  @Test("保護区間の前後を文末・文頭とみなさず、URLに続く空白の後から変換を再開する")
+  func spanContext() {
+    let table = DictionaryTable(contents: "松尾\t末尾")
+    let text = "確認します「例」はい、あの`値`、https://example.test/松尾\r\n松尾です"
+    expect(CommittedText.clean(text, dictionary: table, fillerRemovalEnabled: true, completingSentence: true),
+      "確認します「例」はい、あの`値`、https://example.test/松尾\r\n末尾です。", 0)
   }
 
   // MARK: 最長一致
@@ -69,7 +119,7 @@ struct DictionaryTests {
     #expect(DictionaryPass.apply(to: "なんか、それは違う", table: table) == "それは違う")
   }
 
-  /// 辞書自身は畳まない。畳むのは後段のフィラー除去で、順序の検査がそれを固定している。
+  /// 辞書自身は畳まない。後段で畳むことは順序の検査で固定している。
   @Test("Deleting a word keeps the commas around it")
   func deletingAWordKeepsTheCommasAroundIt() throws {
     let table = DictionaryTable(contents: "なんか\t")
@@ -203,16 +253,13 @@ struct DictionaryTests {
       "えっと、松尾です".replacingOccurrences(of: "松尾", with: "末尾"), 0)
   }
 
-  /// 右辺を空にして消した跡の読点は、フィラー除去が入っている回だけ畳まれる。
-  @Test("Filler removal folds the commas the dictionary left behind")
-  func fillerRemovalFoldsTheCommasTheDictionaryLeftBehind() throws {
+  @Test("辞書で削除した跡の先頭読点と連続読点を整理し、引用直後の読点は残す", arguments: [true, false])
+  func dictionaryDeletionCommas(fillerRemovalEnabled: Bool) {
     let table = DictionaryTable(contents: "なんか\t")
     expect(
-      CommittedText.clean("これは、なんか、違う", dictionary: table, fillerRemovalEnabled: true),
-      "これは、違う", 0)
-    expect(
-      CommittedText.clean("これは、なんか、違う", dictionary: table, fillerRemovalEnabled: false),
-      "これは、、違う", 0)
+      CommittedText.clean("なんか、これは、なんか、違う。なんか，「なんか、、」、なんか，確認",
+        dictionary: table, fillerRemovalEnabled: fillerRemovalEnabled),
+      "これは、違う。「なんか、、」、確認", 0)
   }
 
   @Test("An empty dictionary leaves filler removal alone")
