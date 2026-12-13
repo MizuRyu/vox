@@ -52,6 +52,7 @@ FluidAudio は benchmarks の別 package だけが依存するので、本体は
 | `Tests/Tooling/dictionary-script-tests.sh` | 合成履歴からの訂正ペア集計と全文の非表示、辞書の原子的置換・権限・失敗時の原本維持。`just tooling-test` と `just verify` に含む |
 | `swift test --no-parallel --filter 'symbolsAreLiteralInput\|ignoresLegacyPaletteKey\|controlPPassesThrough'` | 記号の直接入力・旧設定の読み込みと再保存・既定での ⌃P の通過 |
 | `swift test --no-parallel --filter 'HudPlacementTests\|rememberHudPosition'` | HUD の保存位置の復元・画面端でのリサイズ・位置記憶設定の読み書きと初期化 |
+| `swift test --no-parallel --filter 'fillerRemoval\|settingsFileCompatibility'` | フィラー除去の既定値・旧設定の復号・再保存・起動引数の優先順位・録音中の設定固定 |
 | `swift test --no-parallel --filter 'StoreTests'` | 一部だけを走らせる例。`--filter` は型名・テスト名の正規表現 |
 | `swift test --no-parallel --filter 'DiscardedTranscriptTests\|discardedTextMenuItems\|discardedTextRecordingStart'` | 破棄本文の保持、メニューの表示・有効状態・操作、再開時の対象と HUD 本文・カーソルの初期化 |
 | `swift test --no-parallel --filter 'TranscriptEditorTests\|CaretTests\|SectionTests'` | カーソル位置への音声挿入、途中結果と手入力の保持、IME変換中の認識結果の保留、UTF-16の差分置換。ウィンドウ表示・マイク・キー送出なし |

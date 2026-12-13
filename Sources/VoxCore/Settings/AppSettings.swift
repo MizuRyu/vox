@@ -58,6 +58,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
   public var voiceProcessingEnabled: Bool
   public var microphoneInput: MicrophoneInput
   public var speechEngine: SpeechEngine
+  public var fillerRemovalEnabled: Bool
   /// ADR-022。`vox://record/…` の URL を受け付けるか。
   public var externalControlEnabled: Bool
   /// ADR-026。認識に渡した音声を wav で残すか。
@@ -70,7 +71,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     toggleKey: String? = nil, holdKey: String? = nil,
     autoEnterEnabled: Bool = false, autoEnterUnverified: Bool = false,
     voiceProcessingEnabled: Bool = false, microphoneInput: MicrophoneInput = .automatic,
-    speechEngine: SpeechEngine = .haas, externalControlEnabled: Bool = false,
+    speechEngine: SpeechEngine = .haas, fillerRemovalEnabled: Bool = true,
+    externalControlEnabled: Bool = false,
     recordingSaveEnabled: Bool = false,
     keepTextOnClipboard: Bool = true, rememberHudPosition: Bool = true
   ) {
@@ -81,6 +83,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     self.voiceProcessingEnabled = voiceProcessingEnabled
     self.microphoneInput = microphoneInput
     self.speechEngine = speechEngine
+    self.fillerRemovalEnabled = fillerRemovalEnabled
     self.externalControlEnabled = externalControlEnabled
     self.recordingSaveEnabled = recordingSaveEnabled
     self.keepTextOnClipboard = keepTextOnClipboard
@@ -96,6 +99,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     case voiceProcessingEnabled = "voice_processing_enabled"
     case microphoneInput = "microphone_input"
     case speechEngine = "speech_engine"
+    case fillerRemovalEnabled = "filler_removal_enabled"
     case externalControlEnabled = "external_control_enabled"
     case recordingSaveEnabled = "recording_save_enabled"
     case keepTextOnClipboard = "keep_text_on_clipboard"
@@ -121,6 +125,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     voiceProcessingEnabled = try container.decodeIfPresent(Bool.self, forKey: .voiceProcessingEnabled) ?? false
     microphoneInput = try container.decodeIfPresent(MicrophoneInput.self, forKey: .microphoneInput) ?? .automatic
     speechEngine = try container.decodeIfPresent(SpeechEngine.self, forKey: .speechEngine) ?? .haas
+    fillerRemovalEnabled = try container.decodeIfPresent(Bool.self, forKey: .fillerRemovalEnabled) ?? true
     externalControlEnabled =
       try container.decodeIfPresent(Bool.self, forKey: .externalControlEnabled) ?? false
     recordingSaveEnabled =

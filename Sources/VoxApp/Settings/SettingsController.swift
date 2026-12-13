@@ -11,11 +11,17 @@ public final class SettingsController: NSObject, NSWindowDelegate {
   public var onConfigurationChange: ((HotkeyConfiguration) -> Void)?
   public var onClose: (() -> Void)?
   public var activeConfiguration: HotkeyConfiguration { runtime.active }
-  public private(set) var snapshot: AppSettings
+  public var snapshot: AppSettings {
+    var settings = savedSettings
+    if !fillerRemovalAllowed { settings.fillerRemovalEnabled = false }
+    return settings
+  }
   public var isKeyWindow: Bool { panel?.isKeyWindow == true }
   private let store: SettingsStore
   private let defaults: HotkeyConfiguration
   private let toggleOverride: String?
+  private let fillerRemovalAllowed: Bool
+  private var savedSettings: AppSettings
   private var runtime: HotkeyRuntime
   private var presentation = SettingsPresentationState()
   private var panel: NSPanel?
@@ -23,13 +29,14 @@ public final class SettingsController: NSObject, NSWindowDelegate {
 
   public init(
     store: SettingsStore = .standard, defaults: HotkeyConfiguration,
-    toggleOverride: String? = nil, configuration: HotkeyConfiguration
+    toggleOverride: String? = nil, fillerRemovalAllowed: Bool = true, configuration: HotkeyConfiguration
   ) {
     self.store = store
     self.defaults = defaults
     self.toggleOverride = toggleOverride
+    self.fillerRemovalAllowed = fillerRemovalAllowed
     runtime = HotkeyRuntime(configuration: configuration)
-    snapshot = (try? store.load()) ?? AppSettings()
+    savedSettings = (try? store.load()) ?? AppSettings()
     super.init()
   }
 
@@ -56,7 +63,7 @@ public final class SettingsController: NSObject, NSWindowDelegate {
       let saved = try store.load()
       let next = try saved.resolved(defaults: defaults, toggleOverride: toggleOverride)
       runtime.update(next)
-      snapshot = saved
+      savedSettings = saved
       onConfigurationChange?(runtime.active)
     } catch {
       // Keep a working finish key if a preferences file is malformed or temporarily unavailable.
@@ -88,6 +95,7 @@ public final class SettingsController: NSObject, NSWindowDelegate {
     if panel == nil {
       let model = SettingsModel(
         store: store, defaults: defaults, toggleOverride: toggleOverride,
+        fillerRemovalAllowed: fillerRemovalAllowed,
         microphoneProvider: MicrophoneDevices.snapshot)
       model.onSaved = { [weak self] in
         self?.reload()

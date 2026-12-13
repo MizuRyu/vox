@@ -24,6 +24,7 @@ public final class SettingsModel: ObservableObject {
   @Published public private(set) var dictionaryRows: DictionaryRows?
   public let defaults: HotkeyConfiguration
   public let toggleOverride: String?
+  let fillerRemovalAllowed: Bool
   public var onSaved: (() -> Void)?
   private let store: SettingsStore
   private let dictionary: DictionaryStore
@@ -36,12 +37,13 @@ public final class SettingsModel: ObservableObject {
 
   public init(
     store: SettingsStore, defaults: HotkeyConfiguration, toggleOverride: String? = nil,
-    dictionary: DictionaryStore = .standard,
+    fillerRemovalAllowed: Bool = true, dictionary: DictionaryStore = .standard,
     microphoneProvider: @escaping () -> MicrophoneSnapshot = { .unavailable }
   ) {
     self.store = store
     self.defaults = defaults
     self.toggleOverride = toggleOverride
+    self.fillerRemovalAllowed = fillerRemovalAllowed
     self.dictionary = dictionary
     self.microphoneProvider = microphoneProvider
     reload()
@@ -213,7 +215,9 @@ public final class SettingsModel: ObservableObject {
       _ = try settings.resolved(defaults: defaults, toggleOverride: toggleOverride)
       try store.save(settings)
       reload()
-      savedMessage = "保存しました。次の録音から反映されます。"
+      savedMessage = fillerRemovalAllowed
+        ? "保存しました。次の録音から反映されます。"
+        : "保存しました。今回の起動中はフィラー除去がオフのままです。"
       onSaved?()
       return true
     } catch {

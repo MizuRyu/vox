@@ -13,7 +13,6 @@ import VoxCore
 @MainActor
 final class VoxController {
   private let hud: HudPanel
-  private let fillerRemovalEnabled: Bool
   private let lane = SpeechLane()
   private let insertion: InsertionCoordinator
   private let hotkeys = HotkeyMonitor()
@@ -40,7 +39,6 @@ final class VoxController {
 
   init(metrics: MetricsWriter, history: HistoryWriter, settings: SettingsController, options: VoxOptions = VoxOptions()) {
     hud = HudPanel(textEntryEnabled: options.textEntryEnabled, logFinalText: options.logFinalText)
-    fillerRemovalEnabled = options.fillerRemovalEnabled
     insertion = InsertionCoordinator(hud: hud, lane: lane, metrics: metrics, history: history)
     self.settings = SettingsCoordinator(
       controller: settings, hud: hud, hotkeys: hotkeys)
@@ -265,7 +263,7 @@ final class VoxController {
   private func clean(_ text: String, into recording: RecordingSession, completesSentence: Bool = false) -> String {
     let removal = CommittedText.clean(
       text, dictionary: recording.dictionary,
-      fillerRemovalEnabled: fillerRemovalEnabled, completingSentence: completesSentence)
+      fillerRemovalEnabled: recording.settings.fillerRemovalEnabled, completingSentence: completesSentence)
     recording.metrics?.fillerRemovedCount += removal.removedCount
     return removal.text
   }

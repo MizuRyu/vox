@@ -43,6 +43,25 @@ struct SettingsViewTests {
     #expect(newWindows.isEmpty, "settings inspection opened a window")
   }
 
+  @Test("起動引数でフィラー除去を停止しても、設定画面では次回の設定を保存できる")
+  func fillerRemovalPreference() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
+    let model = SettingsModel(store: store, defaults: .standard, fillerRemovalAllowed: false)
+    #expect(model.draft.fillerRemovalEnabled)
+    model.draft.fillerRemovalEnabled = false
+    #expect(model.save())
+    model.resetDraft()
+    #expect(model.draft.fillerRemovalEnabled)
+    model.reload()
+    #expect(!model.draft.fillerRemovalEnabled)
+    model.draft.fillerRemovalEnabled = true
+    #expect(model.save())
+    #expect(try store.load().fillerRemovalEnabled)
+    #expect(model.savedMessage?.contains("今回の起動中はフィラー除去がオフ") == true)
+  }
+
   /// 辞書の状態はファイルの有無・件数・壊れた行で変わる。文言は content-guidelines に従う。
   @Test("設定画面は辞書の件数と直す行番号を出す")
   func settingsShowTheDictionaryState() throws {

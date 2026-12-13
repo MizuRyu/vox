@@ -82,7 +82,8 @@ private func makeSettingsController(options: VoxOptions) -> SettingsController {
     voxWrite(Data((warning + "\n").utf8), to: .standardError)
   }
   return SettingsController(store: store, defaults: defaults,
-    toggleOverride: options.toggleOverride, configuration: startup.configuration)
+    toggleOverride: options.toggleOverride, fillerRemovalAllowed: options.fillerRemovalEnabled,
+    configuration: startup.configuration)
 }
 
 /// 権限のゲート。足りなければ手順を出して終了する（指示書「ホットキー」）。

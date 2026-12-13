@@ -47,7 +47,7 @@ func render() throws {
   settings.refreshDictionary()
   let settingsView = SettingsView(model: settings)
     .background(Color(nsColor: .windowBackgroundColor))
-  let settingsHeight: CGFloat = 1580 // Show the scrollable settings form including its save controls.
+  let settingsHeight: CGFloat = 1633 // Show the scrollable settings form including its save controls.
   try save(settingsView, size: CGSize(width: 548, height: settingsHeight), to: output.appendingPathComponent("settings.png"))
 
   let model = HudModel()

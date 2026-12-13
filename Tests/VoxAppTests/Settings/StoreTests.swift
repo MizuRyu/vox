@@ -19,7 +19,7 @@ struct SettingsStoreTests {
         "schema_version": 1, "toggle_key": "ctrl+k", "hold_key": "right_cmd",
         "auto_enter_enabled": true, "auto_enter_unverified": true,
         "voice_processing_enabled": true, "microphone_input": {"mode": "system_default"},
-        "speech_engine": "apple", "external_control_enabled": true,
+        "speech_engine": "apple", "filler_removal_enabled": false, "external_control_enabled": true,
         "recording_save_enabled": true, "keep_text_on_clipboard": false,
         "remember_hud_position": false
       }
@@ -30,6 +30,29 @@ struct SettingsStoreTests {
     let expected = try #require(JSONSerialization.jsonObject(with: json) as? NSDictionary)
     let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? NSDictionary)
     #expect(saved == expected)
+  }
+
+  @Test("フィラー除去は録音開始時に固定し、起動引数による無効化は保存しない", arguments: [false, true])
+  func fillerRemovalForRecording(disabledByLaunch: Bool) throws {
+    let (root, store) = fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let options = try #require(parseOptions(disabledByLaunch ? ["--no-filler-removal"] : []))
+    try store.save(AppSettings(fillerRemovalEnabled: true))
+    let controller = SettingsController(
+      store: store, defaults: .standard, fillerRemovalAllowed: options.fillerRemovalEnabled,
+      configuration: .standard)
+    let recording = RecordingSession(
+      toggleOnMilliseconds: 0, settings: controller.snapshot, dictionary: .empty, target: nil)
+    #expect(recording.settings.fillerRemovalEnabled == !disabledByLaunch)
+    #expect(try store.load().fillerRemovalEnabled)
+
+    try store.save(AppSettings(fillerRemovalEnabled: false))
+    controller.reload()
+    #expect(!controller.snapshot.fillerRemovalEnabled)
+    #expect(recording.settings.fillerRemovalEnabled == !disabledByLaunch)
+    try store.save(AppSettings(fillerRemovalEnabled: true))
+    controller.reload()
+    #expect(controller.snapshot.fillerRemovalEnabled == !disabledByLaunch)
   }
 
   @Test("HUDの位置記憶は旧設定でもオンになり、保存・再読み込み・初期化に反映される")

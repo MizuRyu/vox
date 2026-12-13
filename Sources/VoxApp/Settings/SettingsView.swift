@@ -107,6 +107,14 @@ public struct SettingsView: View {
               .font(.caption).foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
 
+            Toggle("フィラーを除去する", isOn: $model.draft.fillerRemovalEnabled)
+              .disabled(model.loadFailed)
+            Text(model.fillerRemovalAllowed
+              ? "音声認識の結果から「えっと」「あの」などを取り除きます。"
+              : "起動引数でフィラー除去を停止しています。保存した設定は次回の通常起動から反映されます。")
+              .font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+
             Divider()
             Toggle("通話向けの音声処理（実験的）", isOn: $model.draft.voiceProcessingEnabled)
               .disabled(model.loadFailed)

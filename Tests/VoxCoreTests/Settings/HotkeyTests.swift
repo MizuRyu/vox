@@ -73,6 +73,17 @@ struct HotkeyTests {
       "toggle default changed")
   }
 
+  @Test("フィラー除去は初期設定と旧設定でオンになり、文字列の設定値は拒否する")
+  func fillerRemovalDefaults() throws {
+    #expect(AppSettings().fillerRemovalEnabled)
+    let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"schema_version":1}"#.utf8))
+    #expect(legacy.fillerRemovalEnabled)
+    #expect(throws: DecodingError.self) {
+      _ = try JSONDecoder().decode(
+        AppSettings.self, from: Data(#"{"schema_version":1,"filler_removal_enabled":"false"}"#.utf8))
+    }
+  }
+
   @Test("voice processing decodes missing as off and rejects non-boolean values")
   func voiceProcessingDecodesMissingAsOff() throws {
     let legacy = try JSONDecoder().decode(
