@@ -13,11 +13,11 @@ import VoxCore
 @MainActor
 final class VoxController {
   private let hud: HudPanel
-  private let lane = SpeechLane()
+  private let lane: SpeechLane
   private let insertion: InsertionCoordinator
   private let hotkeys = HotkeyMonitor()
   private let settings: SettingsCoordinator
-  private let dictionary = DictionaryStore.standard
+  private let dictionary: DictionaryStore
 
   var onResidentPhaseChange: ((ResidentPhase, String?) -> Void)?
   var verifyHotkeysReenable: (() async -> Bool)?
@@ -36,10 +36,17 @@ final class VoxController {
   private var isShuttingDown = false
   private var discardedTranscript = DiscardedTranscript()
   var hasDiscardedText: Bool { discardedTranscript.text != nil }
+  var lastRecording: LastRecording?
+  private var replayTask: Task<Void, Never>?
 
-  init(metrics: MetricsWriter, history: HistoryWriter, settings: SettingsController, options: VoxOptions = VoxOptions()) {
+  init(
+    metrics: MetricsWriter, history: HistoryWriter, settings: SettingsController, options: VoxOptions = VoxOptions(),
+    lane: SpeechLane = SpeechLane(), dictionary: DictionaryStore = .standard, injector: Injector = Injector()
+  ) {
+    self.lane = lane
+    self.dictionary = dictionary
     hud = HudPanel(textEntryEnabled: options.textEntryEnabled, logFinalText: options.logFinalText)
-    insertion = InsertionCoordinator(hud: hud, lane: lane, metrics: metrics, history: history)
+    insertion = InsertionCoordinator(hud: hud, lane: lane, metrics: metrics, history: history, injector: injector)
     self.settings = SettingsCoordinator(
       controller: settings, hud: hud, hotkeys: hotkeys)
   }
@@ -128,6 +135,38 @@ final class VoxController {
     insertion.copyToClipboard(text: text)
   }
 
+  @discardableResult
+  func performReplay(_ action: ReplayAction, target: NSRunningApplication?) -> Task<Void, Never>? {
+    guard !isShuttingDown, state == .idle, let previous = lastRecording else { return nil }
+    if case .recognize(let engine) = action, !previous.alternatives.contains(engine) { return nil }
+    state = .finishing
+    let captured = target.map { Injector.captureTarget(processID: $0.processIdentifier) }
+    settings.reload()
+    let snapshot = settings.snapshot
+    replayTask = Task { @MainActor in
+      defer {
+        replayTask = nil
+        if !isShuttingDown { state = .idle }
+      }
+      var result = previous
+      if case .recognize(let engine) = action, let pcm = previous.pcm {
+        do {
+          let text = try await lane.retranscribe(
+            pcm, engine: engine, dictionary: dictionary.load(), fillerRemovalEnabled: snapshot.fillerRemovalEnabled)
+          guard !Task.isCancelled, let updated = previous.replacing(text: text, engine: engine) else { return }
+          lastRecording = updated
+          result = updated
+        } catch {
+          voxLog("replay_failed engine=\(engine.rawValue)")
+          return
+        }
+      }
+      await insertion.insertReplay(
+        result.text, target: target, captured: captured, keepTextOnClipboard: snapshot.keepTextOnClipboard)
+    }
+    return replayTask
+  }
+
   /// ADR-022。ほかのアプリからの録音操作。受け付けなかった理由を返す（nil は受け付けた）。
   func performExternal(_ command: ExternalCommand) -> String? {
     // 画面の外で設定ファイルがオフにされた直後でも通さないよう、判定の前に読み直す。
@@ -159,9 +198,12 @@ final class VoxController {
   func shutdown() async {
     guard !isShuttingDown else { return }
     isShuttingDown = true
+    replayTask?.cancel()
+    lastRecording = nil
     recording?.task?.cancel()
     hotkeys.stop()
     await lane.shutdown()
+    await replayTask?.value
     close()
     // ADR-026。確定直後の JSON と、破棄した回の削除を書き終えてから終了を許す。
     await RecordingWriter.drain()
@@ -458,11 +500,13 @@ extension VoxController {
 
     recording.task = Task { @MainActor in
       do {
-        let (finalizedMilliseconds, rawText) = try await lane.finalizeText()
+        let (finalizedMilliseconds, rawText, audio) = try await lane.finalizeText()
         guard proceed(recording) else { close(); return }
         recording.metrics?.finalizedMilliseconds = finalizedMilliseconds
 
-        await insertion.insertFinalized(recording, rawText: rawText)
+        if let text = await insertion.insertFinalized(recording, rawText: rawText), proceed(recording) {
+          lastRecording = LastRecording(text: text, engine: recording.settings.speechEngine, audio: audio)
+        }
         // ADR-024。貼り付けや Enter が途中で止まっても HUD を残さない。本文は必要ならクリップボードに残っている。
         close()
       } catch {

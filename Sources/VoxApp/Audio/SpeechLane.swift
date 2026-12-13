@@ -49,6 +49,7 @@ private final class RecognitionRun {
   var bufferBuilder: AsyncStream<BufferBox>.Continuation?
   var feedTask: Task<Void, Never>?
   var failure: (any Error)?
+  var replayAudio = ReplayAudio()
 
   init(recognizer: any SpeechRecognizer) { self.recognizer = recognizer }
 }
@@ -88,9 +89,14 @@ final class SpeechLane {
   private var interruption = CaptureInterruption()
 
   private let makeLocalRecognizer: (SpeechModelAsset) -> HaasSpeechRecognizer
+  private let makeAppleRecognizer: () -> any SpeechRecognizer
 
-  init(makeLocalRecognizer: @escaping (SpeechModelAsset) -> HaasSpeechRecognizer = { HaasSpeechRecognizer(model: $0) }) {
+  init(
+    makeLocalRecognizer: @escaping (SpeechModelAsset) -> HaasSpeechRecognizer = { HaasSpeechRecognizer(model: $0) },
+    makeAppleRecognizer: @escaping () -> any SpeechRecognizer = { AppleSpeechRecognizer() }
+  ) {
     self.makeLocalRecognizer = makeLocalRecognizer
+    self.makeAppleRecognizer = makeAppleRecognizer
   }
 
   var automaticPauseCommitCount: Int { haasRecognizer?.pauseCommitCount ?? 0 }
@@ -135,6 +141,49 @@ final class SpeechLane {
     await abort()
   }
 
+  private func recognizer(for engine: SpeechEngine) async throws -> any SpeechRecognizer {
+    if let local = try await localRecognizer(for: engine) {
+      return local
+    }
+    return makeAppleRecognizer()
+  }
+
+  func retranscribe(
+    _ pcm: Data, engine: SpeechEngine, dictionary: DictionaryTable, fillerRemovalEnabled: Bool
+  ) async throws -> String {
+    await standbyTask?.value
+    try Task.checkCancellation()
+    let recognizer = try await recognizer(for: engine)
+    try Task.checkCancellation()
+    let replay = RecognitionRun(recognizer: recognizer)
+    run = replay
+    defer { teardown(replay) }
+    recognizer.onUpdate = { [weak replay] result in
+      guard result.isFinal else { return }
+      replay?.committed += CommittedText.clean(
+        result.text, dictionary: dictionary, fillerRemovalEnabled: fillerRemovalEnabled,
+        completingSentence: result.completesSentence).text
+    }
+    do {
+      let format = try await recognizer.start(onPreparation: nil)
+      try Task.checkCancellation()
+      if let local = recognizer as? HaasSpeechRecognizer {
+        try await local.finishReplay(pcm)
+      } else {
+        // Apple の finalize は給餌とは別のタスクで実行する（ADR-007）。
+        try await Task { @MainActor in
+          try recognizer.append(ReplayAudio.buffer(pcm, for: format))
+        }.value
+        try Task.checkCancellation()
+        try await recognizer.finish()
+      }
+      return replay.committed
+    } catch {
+      if !isShuttingDown { await recognizer.abort() }
+      throw error
+    }
+  }
+
   /// 戻り値は認識の準備ができた時刻（既存の `analyzer_start_ms`）。
   func start(
     speechEngine: SpeechEngine = .haas,
@@ -146,12 +195,7 @@ final class SpeechLane {
     let generation = lifecycle.begin()
     recognitionGeneration = generation
     finalTimings = []
-    let recognizer: any SpeechRecognizer
-    if let local = try await localRecognizer(for: speechEngine) {
-      recognizer = local
-    } else {
-      recognizer = AppleSpeechRecognizer()
-    }
+    let recognizer = try await recognizer(for: speechEngine)
     try Task.checkCancellation()
     let run = RecognitionRun(recognizer: recognizer)
     self.run = run
@@ -316,6 +360,7 @@ final class SpeechLane {
     analyzerFormat: AVAudioFormat, recordingWriter: RecordingWriter?
   ) {
     let converter = BufferConverter()
+    let replayConverter = BufferConverter()
     let debugAudio = ProcessInfo.processInfo.environment["VOX_HUD_DEBUG"] == "1"
     var debugPeak: Float = 0
     var debugFrames: Int64 = 0
@@ -337,6 +382,7 @@ final class SpeechLane {
             diagnosticCount += 1
           }
           let converted = try converter.convertBuffer(box.buffer, to: analyzerFormat)
+          run.replayAudio.capture(converted, converter: replayConverter)
           recordingWriter?.append(converted)
           if run.failure == nil {
             do { try run.recognizer.append(converted) } catch { run.failure = error }
@@ -368,6 +414,7 @@ final class SpeechLane {
             }
           }
         } catch {
+          run.replayAudio.discard()
           voxLog("convert_error \(String(describing: error))")
         }
       }
@@ -379,8 +426,7 @@ final class SpeechLane {
     await appleRecognizer?.finalizeSegment()
   }
 
-  /// 戻り値は `finalized_ms` と確定テキスト。
-  func finalizeText() async throws -> (finalizedMilliseconds: Double, text: String) {
+  func finalizeText() async throws -> (finalizedMilliseconds: Double, text: String, audio: ReplayAudio) {
     guard let run, run.isRunning else {
       throw SpeechLaneError.notRunning
     }
@@ -397,7 +443,7 @@ final class SpeechLane {
     lifecycle.finish(generation)
     recognitionGeneration = nil
 
-    return (finalizedMilliseconds, text)
+    return (finalizedMilliseconds, text, run.replayAudio)
   }
 
   /// esc による破棄。finalize せずに畳む。

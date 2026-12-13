@@ -38,6 +38,7 @@ func mainMenuChecks() throws {
 @MainActor
 @Test("退避本文があるときだけ復旧操作を表示し、再開は権限確認中以外の待機時に限る")
 func discardedTextMenuItems() throws {
+  NSApplication.shared.setActivationPolicy(.prohibited)
   let menu = NSMenu()
   let status = StatusItemController(menu: menu, statusItem: nil)
   let copy = try #require(menu.item(withTitle: "直前に破棄した本文をコピー"))
@@ -96,4 +97,37 @@ func discardedTextRecordingStart() throws {
   #expect(hud.model.cleanedText == "" && !hud.model.edited)
   #expect(discarded.text == start.initialText)
   #expect(!hud.isVisible)
+}
+
+@MainActor
+@Test("確定本文と音声の有無で再利用項目を表示し、権限確認中と処理中は無効にする")
+func replayMenuItems() throws {
+  NSApplication.shared.setActivationPolicy(.prohibited)
+  let menu = NSMenu()
+  let status = StatusItemController(menu: menu, statusItem: nil)
+  let paste = try #require(menu.item(withTitle: "直前の本文を貼り付け"))
+  let replay = try #require(menu.item(withTitle: "直前の録音を別モデルで再認識"))
+  #expect(paste.isHidden && replay.isHidden)
+  status.replayEngines = { [] }
+  status.menuWillOpen(menu)
+  #expect(!paste.isHidden && replay.isHidden)
+  status.replayEngines = { [.cohere2b, .cohereNano, .apple] }
+  status.menuWillOpen(menu)
+  let submenu = try #require(replay.submenu)
+  #expect(submenu.items.map(\.title) == ["Cohere Transcribe 2.0（2B）", "Cohere Transcribe 2.0 Nano（450M）", "Apple"])
+  var actions: [ReplayAction] = []
+  status.onReplay = { actions.append($0) }
+  menu.performActionForItem(at: menu.index(of: paste))
+  submenu.performActionForItem(at: 1)
+  #expect(actions == [.paste, .recognize(.cohereNano)])
+  for phase in [ResidentPhase.idle, .starting, .recording, .finishing, .permissionRequired, .error] {
+    status.update(phase: phase)
+    for inFlight in [true, false] {
+      status.setPermissionRequestInFlight(inFlight)
+      let allowed = phase == .idle && !inFlight
+      #expect(!paste.isHidden && paste.isEnabled == allowed)
+      #expect(!replay.isHidden && replay.isEnabled == allowed)
+      #expect(replay.submenu?.items.allSatisfy { $0.isEnabled == allowed } == true)
+    }
+  }
 }

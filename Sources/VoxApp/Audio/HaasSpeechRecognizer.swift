@@ -94,6 +94,15 @@ final class HaasSpeechRecognizer: SpeechRecognizer {
     schedule(run)
   }
 
+  /// 録音中の未処理上限は30秒。再認識は上限確認済みの音声を既存の12秒窓で順次処理する。
+  func finishReplay(_ pcm: Data) async throws {
+    guard let run, run.audio.frameCount == 0, pcm.count <= ReplayAudio.maximumBytes else {
+      throw HaasError.recognitionFailed
+    }
+    run.audio.append(pcm)
+    try await finish()
+  }
+
   func finish() async throws {
     guard let run else { throw SpeechLaneError.notRunning }
     run.acceptingAudio = false

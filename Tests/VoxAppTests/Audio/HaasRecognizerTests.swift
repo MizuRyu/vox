@@ -413,3 +413,22 @@ struct HaasRecognizerTests {
     await recognizer.abort()
   }
 }
+
+@MainActor
+@Test("60秒の再認識は録音中の未処理上限を超えても、全音声を順に処理する")
+func replayLongLocalRecording() async throws {
+  let worker = StubHaasWorker()
+  let lane = SpeechLane { model in
+    #expect(model.engine == .cohereNano)
+    return HaasSpeechRecognizer(model: model, worker: worker)
+  }
+  let pcm = Data(repeating: 1, count: ReplayAudio.maximumBytes)
+  let text = try await lane.retranscribe(pcm, engine: .cohereNano, dictionary: .empty, fillerRemovalEnabled: true)
+  let requests = await worker.requests
+  #expect(requests.count > 1 && requests.allSatisfy { $0.count <= HaasAudioWindow.maximumFrames * 2 })
+  #expect(requests.reduce(Data(), +) == pcm)
+  #expect(text == requests.map { "音声\($0.count / 2)" }.joined())
+  await lane.setStandbyEngine(.apple)?.value
+  #expect(await worker.stopped)
+  await lane.shutdown()
+}

@@ -7,6 +7,21 @@ import VoxCore
 @MainActor
 @Suite("確定時の計測と履歴")
 struct InsertionCoordinatorTests {
+  @Test("再貼り付け用の本文には確定した編集と添付の完了を反映する")
+  func replayUsesFinalizedText() async throws {
+    let fixture = Fixture()
+    defer { fixture.remove() }
+    let model = fixture.hud.model
+    model.head = "編集後"
+    model.onFinishEditing = {
+      model.onFinishEditing = nil
+      model.trackAttachment { model.head += " 添付" }
+    }
+    let text = await fixture.insertion.insertFinalized(fixture.recording, rawText: "合成本文")
+    #expect(text == "編集後 添付")
+    try await fixture.checkRecords(error: "input_target_unknown")
+  }
+
   @Test("空の確定と確定失敗を区別し、計測と履歴を1行ずつ残す", arguments: [false, true])
   func emptyTranscript(finalizeFailed: Bool) async throws {
     let fixture = Fixture()

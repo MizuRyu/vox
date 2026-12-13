@@ -2,6 +2,11 @@ import AppKit
 import ServiceManagement
 import VoxCore
 
+enum ReplayAction: Equatable {
+  case paste
+  case recognize(SpeechEngine)
+}
+
 enum RecordingMenuAction {
   case primary, resumeDiscarded
 
@@ -18,6 +23,9 @@ enum RecordingMenuAction {
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
   var onRecordingAction: ((RecordingMenuAction) -> Void)?
+  /// nil は確定前、空配列は本文のみ。
+  var replayEngines: (() -> [SpeechEngine]?)?
+  var onReplay: ((ReplayAction) -> Void)?
   var hasDiscardedText: (() -> Bool)?
   var onCopyDiscardedText: (() -> Void)?
   var onShowSettings: (() -> Void)?
@@ -31,6 +39,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   private let statusItem: NSStatusItem?
   private let status = NSMenuItem(title: "", action: nil, keyEquivalent: "")
   private let primary = NSMenuItem(title: "", action: #selector(runPrimary), keyEquivalent: "")
+  private let pasteLast = NSMenuItem(title: "直前の本文を貼り付け", action: #selector(pasteLastText), keyEquivalent: "")
+  private let recognizeLast = NSMenuItem(title: "直前の録音を別モデルで再認識", action: nil, keyEquivalent: "")
   private let copyDiscarded = NSMenuItem(
     title: "直前に破棄した本文をコピー", action: #selector(copyDiscardedText), keyEquivalent: "")
   private let resumeDiscarded = NSMenuItem(
@@ -60,9 +70,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     menu.autoenablesItems = false
     status.isEnabled = false
     menu.delegate = self
-    for item in [primary, copyDiscarded, resumeDiscarded, permissions, login, diagnostics] { item.target = self }
+    for item in [primary, pasteLast, copyDiscarded, resumeDiscarded, permissions, login, diagnostics] { item.target = self }
     menu.addItem(status)
     menu.addItem(primary)
+    menu.addItem(pasteLast)
+    menu.addItem(recognizeLast)
     menu.addItem(copyDiscarded)
     menu.addItem(resumeDiscarded)
     menu.addItem(permissions)
@@ -143,10 +155,34 @@ final class StatusItemController: NSObject, NSMenuDelegate {
   }
 
   private func refreshRecoveryItems() {
+    let allowed = phase == .idle && !permissionRequestInFlight
     let available = hasDiscardedText?() == true
     copyDiscarded.isHidden = !available
     resumeDiscarded.isHidden = !available
-    resumeDiscarded.isEnabled = available && phase == .idle && !permissionRequestInFlight
+    resumeDiscarded.isEnabled = available && allowed
+    let engines = replayEngines?()
+    pasteLast.isHidden = engines == nil
+    pasteLast.isEnabled = engines != nil && allowed
+    recognizeLast.isHidden = engines?.isEmpty ?? true
+    recognizeLast.isEnabled = !recognizeLast.isHidden && allowed
+    guard let engines, !engines.isEmpty else {
+      recognizeLast.submenu = nil
+      return
+    }
+    if let submenu = recognizeLast.submenu, submenu.items.compactMap({ $0.representedObject as? SpeechEngine }) == engines {
+      for item in submenu.items { item.isEnabled = allowed }
+      return
+    }
+    let submenu = NSMenu(title: recognizeLast.title)
+    submenu.autoenablesItems = false
+    for engine in engines {
+      let item = NSMenuItem(title: engine.displayName, action: #selector(recognizeLastAudio(_:)), keyEquivalent: "")
+      item.target = self
+      item.isEnabled = allowed
+      item.representedObject = engine
+      submenu.addItem(item)
+    }
+    recognizeLast.submenu = submenu
   }
 
   private func refreshLoginItem() {
@@ -179,6 +215,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
   }
   @objc private func copyDiscardedText() { onCopyDiscardedText?() }
+  @objc private func pasteLastText() {
+    guard pasteLast.isEnabled else { return }
+    onReplay?(.paste)
+  }
+  @objc private func recognizeLastAudio(_ sender: NSMenuItem) {
+    guard recognizeLast.isEnabled, let engine = sender.representedObject as? SpeechEngine else { return }
+    onReplay?(.recognize(engine))
+  }
   @objc private func resumeDiscardedText() { onRecordingAction?(.resumeDiscarded) }
   @objc private func requestPermissions() { onRequestPermissions?() }
   @objc private func showSettings() { onShowSettings?() }

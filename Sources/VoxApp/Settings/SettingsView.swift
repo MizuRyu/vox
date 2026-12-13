@@ -2,6 +2,17 @@ import AppKit
 import SwiftUI
 import VoxCore
 
+extension SpeechEngine {
+  var displayName: String {
+    switch self {
+    case .haas: "Haas"
+    case .cohere2b: "Cohere Transcribe 2.0（2B）"
+    case .cohereNano: "Cohere Transcribe 2.0 Nano（450M）"
+    case .apple: "Apple"
+    }
+  }
+}
+
 public struct SettingsView: View {
   @ObservedObject private var model: SettingsModel
   private let onClose: () -> Void
@@ -97,10 +108,9 @@ public struct SettingsView: View {
 
             Divider()
             Picker("音声認識", selection: $model.draft.speechEngine) {
-              Text("Haas").tag(SpeechEngine.haas)
-              Text("Cohere Transcribe 2.0（2B）").tag(SpeechEngine.cohere2b)
-              Text("Cohere Transcribe 2.0 Nano（450M）").tag(SpeechEngine.cohereNano)
-              Text("Apple").tag(SpeechEngine.apple)
+              ForEach(SpeechEngine.allCases, id: \.self) { engine in
+                Text(engine.displayName).tag(engine)
+              }
             }
             .disabled(model.loadFailed)
             Text("選んだモデルを初回に取得します。音声はこのMacで認識し、外部には送りません。")

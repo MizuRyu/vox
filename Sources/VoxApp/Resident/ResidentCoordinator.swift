@@ -106,6 +106,13 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   @MainActor
   private func wireStatusItem(_ status: StatusItemController, controller: VoxController) {
     status.onMenuWillOpen = { [weak self] in self?.captureMenuTarget() }
+    status.replayEngines = { [weak controller] in controller?.lastRecording?.alternatives }
+    status.onReplay = { [weak self, weak controller] action in
+      guard let self, let controller, controllerStarted, !isTerminating, !executableInvalidated,
+        integrityMonitor?.isValid ?? true, !permissionRequestInFlight, pendingMenuActionTask == nil,
+        controller.residentPhase == .idle else { return }
+      controller.performReplay(action, target: takeMenuTarget())
+    }
     status.onShowSettings = { [weak self] in self?.settings.show() }
     status.hasDiscardedText = { [weak controller] in controller?.hasDiscardedText == true }
     status.onCopyDiscardedText = { [weak controller] in controller?.copyDiscardedText() }

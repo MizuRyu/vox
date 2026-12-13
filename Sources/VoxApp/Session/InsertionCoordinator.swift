@@ -6,11 +6,12 @@ import VoxCore
 final class InsertionCoordinator {
   private let hud: HudPanel
   private let lane: SpeechLane
-  private let injector = Injector()
+  private let injector: Injector
   private let metrics: MetricsWriter
   private let history: HistoryWriter
 
-  init(hud: HudPanel, lane: SpeechLane, metrics: MetricsWriter, history: HistoryWriter) {
+  init(hud: HudPanel, lane: SpeechLane, metrics: MetricsWriter, history: HistoryWriter, injector: Injector = Injector()) {
+    self.injector = injector
     self.hud = hud
     self.lane = lane
     self.metrics = metrics
@@ -21,7 +22,25 @@ final class InsertionCoordinator {
     injector.copyToClipboard(text: text)
   }
 
-  func insertFinalized(_ recording: RecordingSession, rawText: String) async {
+  func insertReplay(
+    _ text: String, target: NSRunningApplication?, captured: CapturedInjectionTarget?, keepTextOnClipboard: Bool
+  ) async {
+    guard !Task.isCancelled else { return }
+    guard let target, let captured, !target.isTerminated,
+      await activateTargetIfNeeded(target).error == nil else {
+      if !Task.isCancelled { copyToClipboard(text: text) }
+      return
+    }
+    guard !Task.isCancelled else { return }
+    let outcome = await injector.insert(
+      text: text, target: captured, autoEnterEnabled: false, keepTextOnClipboard: keepTextOnClipboard)
+    if !outcome.pastePosted && !outcome.clipboardContainsText && !Task.isCancelled {
+      copyToClipboard(text: text)
+    }
+  }
+
+  @discardableResult
+  func insertFinalized(_ recording: RecordingSession, rawText: String) async -> String? {
     // HUD は key window なので、まず key を返してから挿入経路に入る（R14 → R16）。
     await closeInputForInsertion()
     recording.metrics?.typedCharacters = hud.model.typedCharacters
@@ -37,10 +56,11 @@ final class InsertionCoordinator {
     guard !text.isEmpty else {
       voxLog("final_text empty")
       recordFailure(recording, rawText: rawText, error: "empty_text")
-      return
+      return nil
     }
 
     await insertFinalText(text, recording: recording, rawText: rawText)
+    return text
   }
 
   func recoverAfterFinalizeFailure(_ recording: RecordingSession) async -> FinalizeFallback {

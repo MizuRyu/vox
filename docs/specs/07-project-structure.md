@@ -66,11 +66,11 @@ images/                  README の画面例（合成データ）と再生成の
 | 目標 | 現在のファイル |
 |---|---|
 | Session/ | App.swift, RecordingSession.swift, InsertionCoordinator.swift |
-| Audio/ | SpeechLane.swift, SpeechRecognizer.swift, AppleSpeechRecognizer.swift, HaasSpeechRecognizer.swift, HaasAssets.swift, HaasWorker.swift, HaasVAD.swift, RecordingWriter.swift, BufferConverter.swift, AudioLevelTracker.swift, HALInputCapture.swift, AudioCaptureDiagnostics.swift, AudioInputConfiguration.swift |
+| Audio/ | SpeechLane.swift, SpeechRecognizer.swift, AppleSpeechRecognizer.swift, HaasSpeechRecognizer.swift, HaasAssets.swift, HaasWorker.swift, HaasVAD.swift, RecordingWriter.swift, ReplayAudio.swift（再認識用 PCM の形式変換）, BufferConverter.swift, AudioLevelTracker.swift, HALInputCapture.swift, AudioCaptureDiagnostics.swift, AudioInputConfiguration.swift |
 | Input/ | HotkeyMonitor.swift, Injector.swift, AccessibleInput.swift |
 | Hud/ | HudPanel.swift, VoxHudSupport/HudTranscript.swift |
 | Settings/ | SettingsView.swift, SettingsController.swift, SettingsCoordinator.swift, SettingsModel.swift, SettingsStore.swift, SettingsStartup.swift, MicrophoneDevices.swift, DictionaryStore.swift |
-| Resident/ | StatusItemController.swift, AppControlsWindow.swift, LoginItemService.swift, AppInstanceLock.swift, ExecutableIntegrityMonitor.swift |
+| Resident/ | ResidentCoordinator.swift, StatusItemController.swift, AppControlsWindow.swift, LoginItemService.swift, AppInstanceLock.swift, ExecutableIntegrityMonitor.swift |
 | Support/ | AppLogRouter.swift, Metrics.swift, History.swift, AttachmentStore.swift |
 | Launch/ | main.swift の引数解釈（`VoxOptions`, `parseOptions`, usage）と起動手順 |
 
@@ -78,7 +78,7 @@ images/                  README の画面例（合成データ）と再生成の
 
 | 目標 | 現在のファイル |
 |---|---|
-| Audio/ | SessionPhase, CaptureInterruption, AudioTransport, MicrophoneInput（MicrophoneDevice / MicrophoneOutput を含む）, HaasAudioWindow, HaasPreviewSchedule, SpeechGate |
+| Audio/ | SessionPhase, CaptureInterruption, AudioTransport, MicrophoneInput（MicrophoneDevice / MicrophoneOutput を含む）, HaasAudioWindow, HaasPreviewSchedule, SpeechGate, LastRecording（直前の確定本文・モデルと再認識候補、ReplayAudio の上限判定） |
 | Attachments/ | AttachmentPaste, AttachmentImageKind, AttachmentFileName, AttachmentRetention |
 | Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, ProtectedSpans, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, FilePathFormat, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand, HudPlacement |
 | Injection/ | InjectionSafety, AutoEnter, TerminalAutoEnter, ActivationPolicy |

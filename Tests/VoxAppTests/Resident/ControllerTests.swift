@@ -2,6 +2,7 @@
 // マイクもイベントタップも開かないので、録音そのものには入らない。
 
 import AppKit
+import AVFoundation
 import Foundation
 import Testing
 @testable import VoxApp
@@ -136,4 +137,106 @@ func externalCommandsRespectTheSettingAndState() async throws {
     controller.performExternal(.start(.init())) == "disabled",
     "a setting turned off on disk still accepted start")
   await controller.shutdown()
+}
+
+@MainActor
+private final class ReplayRecognizer: SpeechRecognizer {
+  var onUpdate: ((RecognitionUpdate) -> Void)?
+  var result = "えっと、松尾です"
+  var received: [Int16] = []
+  var failed = false
+  var aborted = false
+
+  func start(onPreparation: (@MainActor (SpeechPreparationStage) -> Void)?) async throws -> AVAudioFormat {
+    try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false))
+  }
+
+  func append(_ buffer: AVAudioPCMBuffer) throws {
+    let channel = try #require(buffer.int16ChannelData?[0])
+    received = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    onUpdate?(RecognitionUpdate(text: "途中", isFinal: false))
+  }
+
+  func finish() async throws {
+    if failed { throw SpeechLaneError.notRunning }
+    onUpdate?(RecognitionUpdate(text: result, isFinal: true, completesSentence: true))
+  }
+
+  func abort() async { aborted = true }
+}
+
+@MainActor
+@Test("Appleの浮動小数点入力も16kHzのInt16に変換し、再認識時は要求された形式に戻す")
+func replayAudioConversion() throws {
+  let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+  let source = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160))
+  source.frameLength = 160
+  let samples = try #require(source.floatChannelData?[0])
+  for frame in 0..<160 { samples[frame] = 0.5 }
+  var audio = ReplayAudio()
+  audio.capture(source, converter: BufferConverter())
+  let pcm = try #require(audio.pcm)
+  #expect(pcm.count == 320)
+  let restored = try ReplayAudio.buffer(pcm, for: format)
+  #expect(restored.format == format && restored.frameLength == 160)
+  let output = try #require(restored.floatChannelData?[0])
+  #expect(abs(output[80] - 0.5) < 0.001)
+}
+
+@MainActor
+@Test("再貼り付けと再認識は貼り付け先がなければ本文を残し、録音や設定を変更しない", arguments: [true, false])
+func replayController(removeFillers: Bool) async throws {
+  NSApplication.shared.setActivationPolicy(.prohibited)
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("vox-replay-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let board = NSPasteboard(name: NSPasteboard.Name("vox-replay-\(UUID().uuidString)"))
+  defer { board.releaseGlobally() }
+  let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
+  let initial = AppSettings(
+    autoEnterEnabled: true, autoEnterUnverified: true, fillerRemovalEnabled: removeFillers, keepTextOnClipboard: false)
+  try store.save(initial)
+  let dictionary = DictionaryStore(url: root.appendingPathComponent("dictionary.tsv"))
+  try Data("松尾\t末尾".utf8).write(to: dictionary.url)
+  let settings = SettingsController(store: store, defaults: .standard, configuration: .standard)
+  let recognizer = ReplayRecognizer()
+  let controller = VoxController(
+    metrics: MetricsWriter(path: root.appendingPathComponent("metrics.jsonl").path),
+    history: HistoryWriter(path: root.appendingPathComponent("history.jsonl").path), settings: settings,
+    lane: SpeechLane(makeAppleRecognizer: { recognizer }), dictionary: dictionary, injector: Injector(pasteboard: board))
+  #expect(controller.performReplay(.paste, target: nil) == nil)
+  var audio = ReplayAudio()
+  controller.lastRecording = LastRecording(text: "編集後", engine: .haas, audio: audio)
+  #expect(controller.performReplay(.recognize(.apple), target: nil) == nil)
+  await controller.performReplay(.paste, target: nil)?.value
+  #expect(board.string(forType: .string) == "編集後")
+  let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false))
+  let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2))
+  buffer.frameLength = 2
+  buffer.int16ChannelData?[0][0] = 1
+  buffer.int16ChannelData?[0][1] = 2
+  audio.capture(buffer, converter: BufferConverter())
+  buffer.int16ChannelData?[0][1] = 3
+  controller.lastRecording = LastRecording(text: "編集後", engine: .haas, audio: audio)
+  #expect(controller.performReplay(.recognize(.haas), target: nil) == nil)
+  recognizer.failed = true
+  await controller.performReplay(.recognize(.apple), target: nil)?.value
+  #expect(recognizer.aborted && controller.lastRecording?.engine == .haas)
+  #expect(board.string(forType: .string) == "編集後")
+  recognizer.failed = false
+  let task = try #require(controller.performReplay(.recognize(.apple), target: nil))
+  #expect(controller.residentPhase == .finishing && controller.recording == nil)
+  #expect(controller.performReplay(.paste, target: nil) == nil)
+  await task.value
+  #expect(recognizer.received == [1, 2])
+  #expect(controller.residentPhase == .idle && controller.lastRecording?.engine == .apple)
+  let expected = removeFillers ? "末尾です。" : "えっと、末尾です。"
+  #expect(board.string(forType: .string) == expected)
+  board.clearContents()
+  await controller.performReplay(.paste, target: nil)?.value
+  #expect(board.string(forType: .string) == expected)
+  #expect(settings.snapshot == initial)
+  #expect(try store.load() == initial)
+  #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["dictionary.tsv", "settings.json"])
+  await controller.shutdown()
+  #expect(controller.lastRecording == nil && controller.performReplay(.paste, target: nil) == nil)
 }
