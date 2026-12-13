@@ -29,7 +29,7 @@ public struct SettingsView: View {
           VStack(spacing: 16) {
             shortcutRow(
               "録音の開始と確定", detail: "押すたびに録音の開始と確定を切り替えます。",
-              value: $model.toggleKey, override: model.overrides.toggle)
+              value: $model.toggleKey, override: model.toggleOverride)
             Divider()
             holdKeyRow
           }
@@ -39,7 +39,7 @@ public struct SettingsView: View {
         }
 
         GroupBox {
-          Toggle("次回も移動した位置に表示する", isOn: $model.rememberHudPosition)
+          Toggle("次回も移動した位置に表示する", isOn: $model.draft.rememberHudPosition)
             .disabled(model.loadFailed)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
@@ -49,20 +49,20 @@ public struct SettingsView: View {
 
         GroupBox {
           VStack(alignment: .leading, spacing: 5) {
-            Toggle("貼り付け後にEnterを押す", isOn: $model.autoEnterEnabled)
+            Toggle("貼り付け後にEnterを押す", isOn: $model.draft.autoEnterEnabled)
               .disabled(model.loadFailed)
             Toggle(
               "ターミナルでもEnterを押す",
-              isOn: $model.autoEnterUnverified)
-              .disabled(model.loadFailed || !model.autoEnterEnabled)
+              isOn: $model.draft.autoEnterUnverified)
+              .disabled(model.loadFailed || !model.draft.autoEnterEnabled)
             Text(autoEnterDescription)
               .font(.caption)
               .foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
             Divider()
-            Toggle("確定した本文をクリップボードに残す", isOn: $model.keepTextOnClipboard)
+            Toggle("確定した本文をクリップボードに残す", isOn: $model.draft.keepTextOnClipboard)
               .disabled(model.loadFailed)
-            Text(model.keepTextOnClipboard
+            Text(model.draft.keepTextOnClipboard
               ? "貼り付けた後も本文をクリップボードに残します。クリップボード履歴のアプリにも記録されます。"
               : "貼り付けた後、クリップボードを貼り付ける前の内容に戻します。")
               .font(.caption)
@@ -96,7 +96,7 @@ public struct SettingsView: View {
             microphoneList
 
             Divider()
-            Picker("音声認識", selection: $model.speechEngine) {
+            Picker("音声認識", selection: $model.draft.speechEngine) {
               Text("Haas").tag(SpeechEngine.haas)
               Text("Cohere Transcribe 2.0（2B）").tag(SpeechEngine.cohere2b)
               Text("Cohere Transcribe 2.0 Nano（450M）").tag(SpeechEngine.cohereNano)
@@ -108,7 +108,7 @@ public struct SettingsView: View {
               .fixedSize(horizontal: false, vertical: true)
 
             Divider()
-            Toggle("通話向けの音声処理（実験的）", isOn: $model.voiceProcessingEnabled)
+            Toggle("通話向けの音声処理（実験的）", isOn: $model.draft.voiceProcessingEnabled)
               .disabled(model.loadFailed)
             Text("再生中の音楽が小さくなることがあります。音楽やほかの人の声は完全には分けられません。次の録音から反映されます。")
               .font(.caption)
@@ -122,7 +122,7 @@ public struct SettingsView: View {
 
         GroupBox {
           VStack(alignment: .leading, spacing: 6) {
-            Toggle("ほかのアプリからの操作を許可", isOn: $model.externalControlEnabled)
+            Toggle("ほかのアプリからの操作を許可", isOn: $model.draft.externalControlEnabled)
               .disabled(model.loadFailed)
             Text("ショートカットなどから「vox://record/start」で録音を始め、「vox://record/finish」で確定できます。Webページのリンクからも呼べるため、使うときだけオンにしてください。")
               .font(.caption)
@@ -136,7 +136,7 @@ public struct SettingsView: View {
 
         GroupBox {
           VStack(alignment: .leading, spacing: 6) {
-            Toggle("録音を保存する", isOn: $model.recordingSaveEnabled)
+            Toggle("録音を保存する", isOn: $model.draft.recordingSaveEnabled)
               .disabled(model.loadFailed)
             Text("確定した録音ごとに、認識に使った音声（wav）と本文（JSON）をこのMacに保存します。外部には送りません。7日を過ぎたものと、合計500MiBを超える古いものは起動時に削除します。")
               .font(.caption)
@@ -158,7 +158,7 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 6) {
           Text("キー表示をクリックして、新しい組み合わせを押します。")
           Text("録音中の変更は次の録音から反映されます。Escで取り消せます。")
-          if model.overrides.toggle != nil {
+          if model.toggleOverride != nil {
             Text("起動引数で指定したキーは、その起動中は変更できません。")
           }
         }
@@ -193,7 +193,7 @@ public struct SettingsView: View {
   }
 
   private var autoEnterDescription: String {
-    model.autoEnterUnverified
+    model.draft.autoEnterUnverified
       ? "貼り付けた内容を入力欄で確認できないときは、同じウィンドウのまま0.5秒待ってから押します。コマンドの実行になる場合があります。"
       : "貼り付けた内容を入力欄で確認できたときだけEnterを押します。アプリによっては送信になります。"
   }
@@ -213,7 +213,7 @@ public struct SettingsView: View {
 
   private var microphonePicker: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Picker("使用するマイク", selection: $model.microphoneInput) {
+      Picker("使用するマイク", selection: $model.draft.microphoneInput) {
         Text("自動").tag(MicrophoneInput.automatic)
         Text("macOSの既定").tag(MicrophoneInput.systemDefault)
         ForEach(selectableMicrophones) { device in
@@ -221,16 +221,16 @@ public struct SettingsView: View {
             Text(device.name).tag(MicrophoneInput.device(uid))
           }
         }
-        if case .device(let uid) = model.microphoneInput,
+        if case .device(let uid) = model.draft.microphoneInput,
           !selectableMicrophones.contains(where: { $0.uid == uid }) {
-          Text("指定したマイク（未接続）").tag(model.microphoneInput)
+          Text("指定したマイク（未接続）").tag(model.draft.microphoneInput)
         }
       }
       .disabled(model.loadFailed)
       Text("自動では、既定の入出力がBluetoothで再生中のとき、内蔵マイクがあれば使用します。macOSの設定は変更しません。")
         .font(.caption).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
-      if case .device = model.microphoneInput {
+      if case .device = model.draft.microphoneInput {
         Text("指定したマイクが未接続のときは録音を開始しません。")
           .font(.caption).foregroundStyle(.secondary)
       }

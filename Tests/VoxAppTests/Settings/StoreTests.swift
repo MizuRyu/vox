@@ -9,6 +9,29 @@ import VoxCore
 @MainActor
 @Suite("Settings: 保存と編集")
 struct SettingsStoreTests {
+  @Test("既存の全項目を設定画面で再保存してもキーと値を維持する")
+  func settingsFileCompatibility() throws {
+    let (root, store) = fixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let json = Data("""
+      {
+        "schema_version": 1, "toggle_key": "ctrl+k", "hold_key": "right_cmd",
+        "auto_enter_enabled": true, "auto_enter_unverified": true,
+        "voice_processing_enabled": true, "microphone_input": {"mode": "system_default"},
+        "speech_engine": "apple", "external_control_enabled": true,
+        "recording_save_enabled": true, "keep_text_on_clipboard": false,
+        "remember_hud_position": false
+      }
+      """.utf8)
+    try json.write(to: store.url)
+    let model = SettingsModel(store: store, defaults: .standard)
+    #expect(model.save())
+    let expected = try #require(JSONSerialization.jsonObject(with: json) as? NSDictionary)
+    let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? NSDictionary)
+    #expect(saved == expected)
+  }
+
   @Test("HUDの位置記憶は旧設定でもオンになり、保存・再読み込み・初期化に反映される")
   func rememberHudPosition() throws {
     let (root, store) = fixture()
@@ -17,22 +40,22 @@ struct SettingsStoreTests {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     try Data(#"{"schema_version":1}"#.utf8).write(to: store.url)
     let model = SettingsModel(store: store, defaults: .standard)
-    #expect(model.rememberHudPosition)
-    model.rememberHudPosition = false
+    #expect(model.draft.rememberHudPosition)
+    model.draft.rememberHudPosition = false
     #expect(model.save())
     let bytes = try Data(contentsOf: store.url)
     let json = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
     #expect(json["remember_hud_position"] as? Bool == false)
     let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
-    #expect(!controller.rememberHudPosition)
-    model.rememberHudPosition = true
+    #expect(!controller.snapshot.rememberHudPosition)
+    model.draft.rememberHudPosition = true
     model.reload()
-    #expect(!model.rememberHudPosition)
+    #expect(!model.draft.rememberHudPosition)
     model.resetDraft()
-    #expect(model.rememberHudPosition)
+    #expect(model.draft.rememberHudPosition)
     #expect(model.save())
     controller.reload()
-    #expect(controller.rememberHudPosition)
+    #expect(controller.snapshot.rememberHudPosition)
   }
 
   @Test("旧設定はHaasを使い、各モデルへの変更を保存して読み直せる", arguments: SpeechEngine.allCases)
@@ -46,18 +69,18 @@ struct SettingsStoreTests {
       _ = try store.decode(Data("{\"schema_version\":1,\"speech_engine\":\"unknown\"}".utf8))
     }
     let model = SettingsModel(store: store, defaults: .standard)
-    model.speechEngine = selected
-    model.recordingSaveEnabled = true
+    model.draft.speechEngine = selected
+    model.draft.recordingSaveEnabled = true
     #expect(model.save())
     #expect(try store.load().speechEngine == selected)
     #expect(try store.load().recordingSaveEnabled)
     let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
-    #expect(controller.speechEngine == selected)
+    #expect(controller.snapshot.speechEngine == selected)
     model.resetDraft()
-    #expect(model.speechEngine == .haas)
+    #expect(model.draft.speechEngine == .haas)
     #expect(model.save())
     controller.reload()
-    #expect(controller.speechEngine == .haas)
+    #expect(controller.snapshot.speechEngine == .haas)
   }
 
   @Test("押している間だけ録音するキーは保存してコントローラに届き、初期値に戻すと使わない")
@@ -95,11 +118,11 @@ struct SettingsStoreTests {
     defer { try? FileManager.default.removeItem(at: root) }
 
     // read missing settings does not create files
-    #expect(try store.load() == HotkeySettings(), "missing read")
+    #expect(try store.load() == AppSettings(), "missing read")
     #expect(!FileManager.default.fileExists(atPath: root.path), "read wrote files")
 
     // save round trip is private and preserves launch independent preferences
-    let saved = HotkeySettings(
+    let saved = AppSettings(
       toggleKey: "opt+space", holdKey: "ctrl+j", autoEnterEnabled: true,
       autoEnterUnverified: true)
     var savedWithVoiceProcessing = saved
@@ -113,7 +136,7 @@ struct SettingsStoreTests {
 
     // invalid settings cannot replace a valid file
     let before = try Data(contentsOf: store.url)
-    #expect(throws: (any Error).self) { try store.save(HotkeySettings(toggleKey: "a")) }
+    #expect(throws: (any Error).self) { try store.save(AppSettings(toggleKey: "a")) }
     #expect(try Data(contentsOf: store.url) == before, "invalid save overwrote file")
 
     // unknown version is preserved and rejected
@@ -125,7 +148,7 @@ struct SettingsStoreTests {
     // keys a newer vox may add are ignored, which is why schema_version stays 1
     #expect(
       try store.decode(Data("{\"schema_version\":1,\"auto_enter_future\":true}".utf8))
-        == HotkeySettings(), "an unknown key was not ignored")
+        == AppSettings(), "an unknown key was not ignored")
 
     // malformed settings are preserved
     let broken = Data("not-json".utf8)
@@ -137,7 +160,7 @@ struct SettingsStoreTests {
     let missingSchema = Data("{\"auto_enter_enabled\":true}".utf8)
     try missingSchema.write(to: store.url)
     let model = SettingsModel(store: store, defaults: .standard)
-    model.autoEnterEnabled = false
+    model.draft.autoEnterEnabled = false
     #expect(model.loadFailed && !model.save(), "missing schema was accepted")
     #expect(try Data(contentsOf: store.url) == missingSchema, "missing schema file changed")
 
@@ -145,7 +168,7 @@ struct SettingsStoreTests {
     let linked = SettingsStore(url: root.appendingPathComponent("linked.json"))
     try FileManager.default.createSymbolicLink(at: linked.url, withDestinationURL: store.url)
     #expect(throws: (any Error).self) { _ = try linked.load() }
-    #expect(throws: (any Error).self) { try linked.save(HotkeySettings()) }
+    #expect(throws: (any Error).self) { try linked.save(AppSettings()) }
   }
 
   @Test("壊れた設定のエラー文はファイルの場所と直し方を示す")
@@ -167,19 +190,19 @@ struct SettingsStoreTests {
   func settingsModelChecks() throws {
     let (root, store) = fixture()
     defer { try? FileManager.default.removeItem(at: root) }
-    try store.save(HotkeySettings())
+    try store.save(AppSettings())
 
     // editing draft has no effect until saved
-    let draft = SettingsModel(store: store, defaults: .standard)
-    draft.toggleKey = "opt+space"
-    draft.autoEnterEnabled = true
-    draft.autoEnterUnverified = true
-    draft.voiceProcessingEnabled = true
+    let editing = SettingsModel(store: store, defaults: .standard)
+    editing.toggleKey = "opt+space"
+    editing.draft.autoEnterEnabled = true
+    editing.draft.autoEnterUnverified = true
+    editing.draft.voiceProcessingEnabled = true
     #expect(try store.load().toggleKey == nil, "draft saved early")
     #expect(try !store.load().autoEnterEnabled, "auto Enter draft saved early")
     #expect(try store.load().autoEnterUnverified == false, "unverified auto Enter draft saved early")
     #expect(try !store.load().voiceProcessingEnabled, "voice processing draft saved early")
-    #expect(draft.save(), "save failed")
+    #expect(editing.save(), "save failed")
     #expect(try store.load().toggleKey == "opt+space", "draft not saved")
     #expect(try store.load().autoEnterEnabled, "auto Enter draft not saved")
     #expect(try store.load().autoEnterUnverified, "unverified auto Enter draft not saved")
@@ -201,9 +224,9 @@ struct SettingsStoreTests {
     #expect(try store.load().voiceProcessingEnabled, "reset wrote voice processing immediately")
     editor.reload()
     #expect(editor.toggleKey == "opt+space", "reload did not discard draft")
-    #expect(editor.autoEnterEnabled, "reload did not restore auto Enter")
-    #expect(editor.autoEnterUnverified, "reload did not restore unverified auto Enter")
-    #expect(editor.voiceProcessingEnabled, "reload did not restore voice processing")
+    #expect(editor.draft.autoEnterEnabled, "reload did not restore auto Enter")
+    #expect(editor.draft.autoEnterUnverified, "reload did not restore unverified auto Enter")
+    #expect(editor.draft.voiceProcessingEnabled, "reload did not restore voice processing")
     editor.resetDraft()
     #expect(editor.save(), "reset save failed")
     #expect(try store.load().toggleKey == nil, "reset persisted current launch default")
@@ -222,7 +245,7 @@ struct SettingsStoreTests {
 
     // CLI override is displayed as locked and is never persisted
     let overridden = SettingsModel(
-      store: store, defaults: .standard, overrides: HotkeyOverrides(toggle: "ctrl+l"))
+      store: store, defaults: .standard, toggleOverride: "ctrl+l")
     overridden.toggleKey = "ctrl+l"
     overridden.holdKey = "ctrl+j"
     #expect(overridden.save(), "independent key save failed")
@@ -236,25 +259,25 @@ struct SettingsStoreTests {
     onFutureSchema.resetDraft()
     #expect(onFutureSchema.loadFailed && !onFutureSchema.save(), "future schema was replaced")
     #expect(try Data(contentsOf: store.url) == future, "future schema changed")
-    try store.save(HotkeySettings())
+    try store.save(AppSettings())
 
     // CLI override cannot hide a persisted conflict for the next launch
     let conflicting = SettingsModel(
       store: store, defaults: .standard,
-      overrides: HotkeyOverrides(toggle: "opt+space"))
+      toggleOverride: "opt+space")
     conflicting.holdKey = "cmd+shift+space"
     #expect(!conflicting.save(), "saved shortcuts prevent the next launch without the override")
-    #expect(try store.load() == HotkeySettings(), "rejected save changed preferences")
+    #expect(try store.load() == AppSettings(), "rejected save changed preferences")
   }
 
   @Test("起動は使える設定を組み立て、壊れた保存内容は残す")
   func settingsStartupChecks() throws {
     let (root, store) = fixture()
     defer { try? FileManager.default.removeItem(at: root) }
-    try store.save(HotkeySettings())
+    try store.save(AppSettings())
 
     // startup recovers a saved conflict without overwriting preferences
-    try store.save(HotkeySettings(holdKey: "cmd+shift+space"))
+    try store.save(AppSettings(holdKey: "cmd+shift+space"))
     let before = try store.contents()
     let startup = try SettingsStartup(store: store, defaults: .standard)
     #expect(startup.configuration.toggle.spec == "cmd+shift+space", "fallback toggle changed")
@@ -266,21 +289,21 @@ struct SettingsStoreTests {
     #expect(model.save(), "editor cannot repair the conflicting preference")
 
     // settings-only stays available when CLI keys conflict
-    try store.save(HotkeySettings(holdKey: "ctrl+p"))
-    let overrides = HotkeyOverrides(toggle: "ctrl+p")
+    try store.save(AppSettings(holdKey: "ctrl+p"))
+    let toggleOverride = "ctrl+p"
     #expect(throws: (any Error).self) {
-      _ = try SettingsStartup(store: store, defaults: .standard, overrides: overrides)
+      _ = try SettingsStartup(store: store, defaults: .standard, toggleOverride: toggleOverride)
     }
     let editorStartup = try SettingsStartup(
       store: store, defaults: .standard,
-      overrides: overrides, settingsOnly: true)
+      toggleOverride: toggleOverride, settingsOnly: true)
     #expect(editorStartup.warning != nil, "editor startup hid the configuration error")
 
     // CLI override can resolve a saved key conflict without losing the saved key
-    try store.save(HotkeySettings(holdKey: "cmd+shift+space"))
+    try store.save(AppSettings(holdKey: "cmd+shift+space"))
     let resolved = try SettingsStartup(
       store: store, defaults: .standard,
-      overrides: HotkeyOverrides(toggle: "opt+space"))
+      toggleOverride: "opt+space")
     #expect(resolved.configuration.toggle.spec == "opt+space", "CLI override lost")
     #expect(
       resolved.configuration.hold?.spec == "cmd+shift+space", "valid saved hold key discarded")
@@ -291,7 +314,7 @@ struct SettingsStoreTests {
     try broken.write(to: store.url)
     let onBroken = try SettingsStartup(
       store: store, defaults: .standard,
-      overrides: HotkeyOverrides(toggle: "opt+space"))
+      toggleOverride: "opt+space")
     #expect(onBroken.configuration.toggle.spec == "opt+space", "fallback ignored the CLI key")
     #expect(
       try onBroken.warning != nil && store.contents() == broken, "broken preference was lost")
@@ -301,14 +324,14 @@ struct SettingsStoreTests {
   func settingsControllerChecks() throws {
     let (root, store) = fixture()
     defer { try? FileManager.default.removeItem(at: root) }
-    try store.save(HotkeySettings())
+    try store.save(AppSettings())
 
     // controller applies persisted keys after the recording session ends
     let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
     var delivered: [HotkeyConfiguration] = []
     controller.onConfigurationChange = { delivered.append($0) }
     controller.beginSession()
-    try store.save(HotkeySettings(toggleKey: "opt+space", holdKey: "ctrl+j"))
+    try store.save(AppSettings(toggleKey: "opt+space", holdKey: "ctrl+j"))
     controller.reload()
     #expect(
       controller.activeConfiguration.toggle.spec == "cmd+shift+space",
@@ -320,22 +343,22 @@ struct SettingsStoreTests {
       delivered.last?.hold?.spec == "ctrl+j", "updated keys did not reach the monitor callback")
 
     // controller loads auto Enter and preserves it across invalid reload
-    try store.save(HotkeySettings(
+    try store.save(AppSettings(
       autoEnterEnabled: true, autoEnterUnverified: true, voiceProcessingEnabled: true))
     let loaded = SettingsController(store: store, defaults: .standard, configuration: .standard)
-    #expect(loaded.autoEnterEnabled, "saved auto Enter was not loaded")
-    #expect(loaded.autoEnterUnverified, "saved unverified auto Enter was not loaded")
-    #expect(loaded.voiceProcessingEnabled, "saved voice processing was not loaded")
+    #expect(loaded.snapshot.autoEnterEnabled, "saved auto Enter was not loaded")
+    #expect(loaded.snapshot.autoEnterUnverified, "saved unverified auto Enter was not loaded")
+    #expect(loaded.snapshot.voiceProcessingEnabled, "saved voice processing was not loaded")
     try Data("not-json".utf8).write(to: store.url)
     loaded.reload()
-    #expect(loaded.autoEnterEnabled, "invalid reload changed auto Enter")
-    #expect(loaded.autoEnterUnverified, "invalid reload changed unverified auto Enter")
-    #expect(loaded.voiceProcessingEnabled, "invalid reload changed voice processing")
-    try store.save(HotkeySettings())
+    #expect(loaded.snapshot.autoEnterEnabled, "invalid reload changed auto Enter")
+    #expect(loaded.snapshot.autoEnterUnverified, "invalid reload changed unverified auto Enter")
+    #expect(loaded.snapshot.voiceProcessingEnabled, "invalid reload changed voice processing")
+    try store.save(AppSettings())
     loaded.reload()
-    #expect(!loaded.autoEnterEnabled, "disabled auto Enter was not reloaded")
-    #expect(loaded.autoEnterUnverified == false, "unverified auto Enter was not reloaded")
-    #expect(!loaded.voiceProcessingEnabled, "disabled voice processing was not reloaded")
+    #expect(!loaded.snapshot.autoEnterEnabled, "disabled auto Enter was not reloaded")
+    #expect(loaded.snapshot.autoEnterUnverified == false, "unverified auto Enter was not reloaded")
+    #expect(!loaded.snapshot.voiceProcessingEnabled, "disabled voice processing was not reloaded")
 
     // controller keeps usable keys when a reload fails
     let onBroken = SettingsController(store: store, defaults: .standard, configuration: .standard)

@@ -27,25 +27,25 @@ struct PresentationTests {
     var presentation = SettingsPresentationState()
     _ = presentation.transition(to: .starting)
     #expect(
-      presentation.focusAfterClosing(textEntryEnabled: true) == .hud,
+      presentation.shouldFocusHudAfterClosing(textEntryEnabled: true),
       "closing settings during startup does not restore the HUD")
     #expect(
-      presentation.focusAfterClosing(textEntryEnabled: false) == .none,
+      !presentation.shouldFocusHudAfterClosing(textEntryEnabled: false),
       "settings close violates no-edit-mode during startup")
     _ = presentation.transition(to: .recording)
     #expect(
-      presentation.focusAfterClosing(textEntryEnabled: true) == .hud,
+      presentation.shouldFocusHudAfterClosing(textEntryEnabled: true),
       "closing settings does not restore the recording HUD")
     #expect(
-      presentation.focusAfterClosing(textEntryEnabled: false) == .none,
+      !presentation.shouldFocusHudAfterClosing(textEntryEnabled: false),
       "settings close violates no-edit-mode during recording")
     _ = presentation.transition(to: .finishing)
     #expect(
-      presentation.focusAfterClosing(textEntryEnabled: true) == .none,
+      !presentation.shouldFocusHudAfterClosing(textEntryEnabled: true),
       "closing settings steals focus while finishing")
     _ = presentation.transition(to: .idle)
     #expect(
-      presentation.focusAfterClosing(textEntryEnabled: true) == .none,
+      !presentation.shouldFocusHudAfterClosing(textEntryEnabled: true),
       "closing idle settings focuses a hidden HUD")
   }
 }

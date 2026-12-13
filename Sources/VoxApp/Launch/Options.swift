@@ -8,7 +8,14 @@ let directLaunchMetricsPath = "benchmarks/m1/metrics.jsonl"
 struct VoxOptions {
   var metricsPath: String?
   var historyPath = HistoryStore.defaultPath
-  var hotkeyOverrides = HotkeyOverrides()
+  var toggleOverride: String?
+  /// 確定テキストの全文を stderr に出す。発話内容は私的なので既定はオフ (--log-text で有効)。
+  var logFinalText = false
+  /// R18 フィラー除去 (--no-filler-removal で無効)。
+  var fillerRemovalEnabled = true
+  /// R14 のテキスト入力の割り込み (--no-edit-mode で無効)。
+  /// 無効にすると HUD を key window にしないので、キーは前面アプリに流れる（M1 の挙動）。
+  var textEntryEnabled = true
   var settingsOnly = false
   /// --print-history が指定されたときの件数。
   var printHistoryLimit: Int?
@@ -57,9 +64,9 @@ func parseOptions(_ arguments: [String]) -> VoxOptions? {
 private func applyFlag(_ argument: String, to options: inout VoxOptions) -> Bool {
   switch argument {
   case "--settings": options.settingsOnly = true
-  case "--log-text": VoxConfig.logFinalText = true
-  case "--no-filler-removal": VoxConfig.fillerRemovalEnabled = false
-  case "--no-edit-mode": VoxConfig.textEntryEnabled = false
+  case "--log-text": options.logFinalText = true
+  case "--no-filler-removal": options.fillerRemovalEnabled = false
+  case "--no-edit-mode": options.textEntryEnabled = false
   case "--help", "-h":
     print(usage())
     exit(0)
@@ -88,7 +95,7 @@ private func applyValuedOption(
   case "--history": options.historyPath = value
   case "--toggle-key":
     guard let chord = validatedChord(value) else { return nil }
-    options.hotkeyOverrides.toggle = chord
+    options.toggleOverride = chord
   default: return nil
   }
   return 2

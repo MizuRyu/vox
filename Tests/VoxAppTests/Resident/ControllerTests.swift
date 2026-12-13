@@ -16,7 +16,7 @@ func residentControllerChecks() async throws {
     "vox-controller-checks-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-  try store.save(HotkeySettings())
+  try store.save(AppSettings())
   let settings = SettingsController(
     store: store, defaults: .standard, configuration: .standard)
   let controller = VoxController(
@@ -31,14 +31,11 @@ func residentControllerChecks() async throws {
   try controller.start(enableHotkeys: false)
 
   // 保存された設定は onConfigurationChange 経由でホットキーと HUD に配られる。
-  try store.save(HotkeySettings(toggleKey: "ctrl+opt+k"))
+  try store.save(AppSettings(toggleKey: "ctrl+opt+k"))
   settings.reload()
   #expect(
     settings.activeConfiguration.toggle != HotkeyConfiguration.standard.toggle,
     "the saved shortcut was not loaded")
-  #expect(
-    VoxConfig.toggleChord == settings.activeConfiguration.toggle,
-    "a saved shortcut change did not reach the running configuration")
 
   controller.disableHotkeysWhenIdle()
   #expect(controller.residentPhase == .idle, "disabling hotkeys while idle changed the phase")
@@ -58,31 +55,32 @@ func recordingSessionSnapshot() throws {
     "vox-recording-session-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-  try store.save(
-    HotkeySettings(
-      autoEnterEnabled: true, autoEnterUnverified: true, voiceProcessingEnabled: true,
-      microphoneInput: .device("synthetic-session-mic")))
+  let initial = AppSettings(
+    toggleKey: "ctrl+k", autoEnterEnabled: true, autoEnterUnverified: true, voiceProcessingEnabled: true,
+    microphoneInput: .device("synthetic-session-mic"), speechEngine: .apple, keepTextOnClipboard: false)
+  try store.save(initial)
   let settings = SettingsController(
-    store: store, defaults: .standard, configuration: .standard)
+    store: store, defaults: .standard, configuration: try initial.resolved(defaults: .standard))
   let hud = HudPanel()
-  let coordinator = SettingsCoordinator(
-    controller: settings, hud: hud, hotkeys: HotkeyMonitor())
+  let hotkeys = HotkeyMonitor()
+  let coordinator = SettingsCoordinator(controller: settings, hud: hud, hotkeys: hotkeys)
+  coordinator.connect()
+  #expect(hotkeys.toggleChord.spec == initial.toggleKey)
+  coordinator.beginSession()
 
   let recording = RecordingSession(
-    toggleOnMilliseconds: 1_000, settings: coordinator,
+    toggleOnMilliseconds: 1_000, settings: coordinator.snapshot,
     dictionary: DictionaryTable(contents: "松尾\t末尾"), target: nil)
   #expect(
     recording.dictionary.entries == [DictionaryEntry(from: "松尾", to: "末尾")],
     "the dictionary was not taken at the start of the recording")
-  #expect(recording.autoEnterEnabled, "auto enter was not taken from the settings")
-  #expect(recording.autoEnterUnverified, "unverified auto Enter was not taken from the settings")
-  #expect(recording.voiceProcessingEnabled, "voice processing was not taken from the settings")
-  #expect(recording.microphoneInput == .device("synthetic-session-mic"))
+  #expect(recording.settings == initial)
+  #expect(recording.metrics?.speechModel == initial.speechEngine.modelIdentifier)
   #expect(recording.metrics?.toggleOnMilliseconds == 1_000, "the toggle time was not recorded")
   #expect(recording.injectionTarget == nil, "a session without a target app captured one")
   #expect(recording.handsFree == nil, "a hotkey session would finish or cancel on silence")
   let external = RecordingSession(
-    toggleOnMilliseconds: 2_000, settings: coordinator, dictionary: .empty, target: nil,
+    toggleOnMilliseconds: 2_000, settings: coordinator.snapshot, dictionary: .empty, target: nil,
     handsFree: HandsFreePolicy(finishAfterSilenceMilliseconds: 1_500, cancelIfNoSpeechMilliseconds: 20_000))
   #expect(
     external.handsFree
@@ -92,13 +90,17 @@ func recordingSessionSnapshot() throws {
   #expect(external.finalizePendingSince == nil, "a new session started with a pending finalize")
 
   // 録音中に設定を変えても、この回の挿入には効かない。
-  try store.save(HotkeySettings())
+  let next = AppSettings(toggleKey: "ctrl+opt+k", holdKey: "ctrl+j")
+  try store.save(next)
   settings.reload()
-  #expect(
-    recording.autoEnterEnabled && recording.autoEnterUnverified
-      && recording.voiceProcessingEnabled,
-    "a settings change during the recording reached the running session")
-  #expect(recording.microphoneInput == .device("synthetic-session-mic"))
+  #expect(recording.settings == initial)
+  #expect(coordinator.snapshot == next)
+  #expect(hotkeys.toggleChord.spec == initial.toggleKey)
+  #expect(hotkeys.hold == nil)
+  coordinator.endSession()
+  #expect(hotkeys.toggleChord.spec == next.toggleKey)
+  #expect(hotkeys.hold?.spec == next.holdKey)
+  #expect(hud.model.toggleShortcutLabel == hotkeys.toggleChord.label)
 }
 
 @MainActor
@@ -109,7 +111,7 @@ func externalCommandsRespectTheSettingAndState() async throws {
     "vox-external-checks-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-  try store.save(HotkeySettings())
+  try store.save(AppSettings())
   let settings = SettingsController(store: store, defaults: .standard, configuration: .standard)
   let controller = VoxController(
     metrics: MetricsWriter(path: root.appendingPathComponent("metrics.jsonl").path),
@@ -119,7 +121,7 @@ func externalCommandsRespectTheSettingAndState() async throws {
   #expect(controller.performExternal(.start(.init())) == "disabled", "an off setting accepted start")
   #expect(controller.residentPhase == .idle, "a rejected start changed the phase")
 
-  try store.save(HotkeySettings(externalControlEnabled: true))
+  try store.save(AppSettings(externalControlEnabled: true))
   settings.reload()
   #expect(controller.performExternal(.finish) == "state_idle", "finish while idle was accepted")
   #expect(
@@ -129,7 +131,7 @@ func externalCommandsRespectTheSettingAndState() async throws {
   #expect(controller.recording == nil, "a rejected start left a recording session")
 
   // 画面を通さずにファイルだけオフにしても、次の操作から拒む（読み直してから判定する）。
-  try store.save(HotkeySettings())
+  try store.save(AppSettings())
   #expect(
     controller.performExternal(.start(.init())) == "disabled",
     "a setting turned off on disk still accepted start")

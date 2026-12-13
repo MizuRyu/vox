@@ -35,7 +35,7 @@ public struct HotkeyBinding: Sendable, Equatable, CustomStringConvertible {
     keyCode: Int64, command: Bool, shift: Bool, control: Bool, option: Bool
   ) throws -> Self {
     guard keyName(for: keyCode) != nil else {
-      throw HotkeySettingsError.invalidShortcut("このキー")
+      throw AppSettingsError.invalidShortcut("このキー")
     }
     let binding = Self(keyCode: keyCode, command: command, shift: shift, control: control,
       option: option, label: "")
@@ -48,7 +48,7 @@ public struct HotkeyBinding: Sendable, Equatable, CustomStringConvertible {
     let functionKey = (Self.keyName(for: keyCode) ?? "").hasPrefix("f")
       && keyCode >= 96
     guard command || control || option || functionKey else {
-      throw HotkeySettingsError.modifierRequired
+      throw AppSettingsError.modifierRequired
     }
   }
 
@@ -58,7 +58,7 @@ public struct HotkeyBinding: Sendable, Equatable, CustomStringConvertible {
   /// キー名は ANSI 配列の物理位置で解決する（a-z と記号は JIS でも同じ位置）。
   public static func parse(_ spec: String) throws -> HotkeyBinding {
     let parts = spec.lowercased().split(separator: "+", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-    guard let keyName = parts.last, !keyName.isEmpty else { throw HotkeySettingsError.invalidShortcut(spec) }
+    guard let keyName = parts.last, !keyName.isEmpty else { throw AppSettingsError.invalidShortcut(spec) }
     var command = false, shift = false, control = false, option = false
     for modifier in parts.dropLast() {
       switch modifier {
@@ -66,10 +66,10 @@ public struct HotkeyBinding: Sendable, Equatable, CustomStringConvertible {
       case "shift", "⇧": shift = true
       case "ctrl", "control", "⌃": control = true
       case "opt", "option", "alt", "⌥": option = true
-      default: throw HotkeySettingsError.invalidShortcut(spec)
+      default: throw AppSettingsError.invalidShortcut(spec)
       }
     }
-    guard let keyCode = keyCodes[keyName] else { throw HotkeySettingsError.invalidShortcut(spec) }
+    guard let keyCode = keyCodes[keyName] else { throw AppSettingsError.invalidShortcut(spec) }
     var label = ""
     if control { label += "⌃" }
     if option { label += "⌥" }

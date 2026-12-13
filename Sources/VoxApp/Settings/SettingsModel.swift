@@ -5,18 +5,16 @@ import VoxCore
 
 @MainActor
 public final class SettingsModel: ObservableObject {
-  @Published public var toggleKey = ""
+  @Published public var draft = AppSettings()
+  public var toggleKey: String {
+    get { draft.toggleKey ?? defaults.toggle.spec }
+    set { draft.toggleKey = newValue }
+  }
   /// 押している間だけ録音するキー。空文字は使わない。
-  @Published public var holdKey = ""
-  @Published public var autoEnterEnabled = false
-  @Published public var autoEnterUnverified = false
-  @Published public var voiceProcessingEnabled = false
-  @Published public var microphoneInput: MicrophoneInput = .automatic
-  @Published public var speechEngine: SpeechEngine = .haas
-  @Published public var externalControlEnabled = false
-  @Published public var recordingSaveEnabled = false
-  @Published public var keepTextOnClipboard = true
-  @Published public var rememberHudPosition = true
+  public var holdKey: String {
+    get { draft.holdKey ?? "" }
+    set { draft.holdKey = newValue.isEmpty ? nil : newValue }
+  }
   @Published public var errorMessage: String?
   @Published public var savedMessage: String?
   @Published public private(set) var loadFailed = false
@@ -25,25 +23,25 @@ public final class SettingsModel: ObservableObject {
   /// 辞書の表の行（ADR-021）。nil は読めない辞書で、表からは書かない。
   @Published public private(set) var dictionaryRows: DictionaryRows?
   public let defaults: HotkeyConfiguration
-  public let overrides: HotkeyOverrides
+  public let toggleOverride: String?
   public var onSaved: (() -> Void)?
   private let store: SettingsStore
   private let dictionary: DictionaryStore
   private let microphoneProvider: () -> MicrophoneSnapshot
   private var loadedData: Data?
-  private var original = HotkeySettings()
+  private var originalToggleKey: String?
   private var resetting = false
   /// 読んだときの中身。書く前に比べて、エディタでの変更を上書きしない。nil はファイルが無い回。
   private var dictionaryContents: String?
 
   public init(
-    store: SettingsStore, defaults: HotkeyConfiguration, overrides: HotkeyOverrides = .init(),
+    store: SettingsStore, defaults: HotkeyConfiguration, toggleOverride: String? = nil,
     dictionary: DictionaryStore = .standard,
     microphoneProvider: @escaping () -> MicrophoneSnapshot = { .unavailable }
   ) {
     self.store = store
     self.defaults = defaults
-    self.overrides = overrides
+    self.toggleOverride = toggleOverride
     self.dictionary = dictionary
     self.microphoneProvider = microphoneProvider
     reload()
@@ -180,10 +178,10 @@ public final class SettingsModel: ObservableObject {
     resetting = false
     do {
       loadedData = try store.contents()
-      original = try store.decode(loadedData)
+      draft = try store.decode(loadedData)
       loadFailed = false
     } catch {
-      original = HotkeySettings()
+      draft = AppSettings()
       loadFailed = true
       // 設定画面からは直せないので、どのファイルをどうすれば直るかまで出す。
       errorMessage = """
@@ -192,31 +190,11 @@ public final class SettingsModel: ObservableObject {
         このファイルを別名に退避してから「再読み込み」してください。
         """
     }
-    toggleKey = original.toggleKey ?? defaults.toggle.spec
-    holdKey = original.holdKey ?? ""
-    autoEnterEnabled = original.autoEnterEnabled
-    autoEnterUnverified = original.autoEnterUnverified
-    voiceProcessingEnabled = original.voiceProcessingEnabled
-    microphoneInput = original.microphoneInput
-    speechEngine = original.speechEngine
-    externalControlEnabled = original.externalControlEnabled
-    recordingSaveEnabled = original.recordingSaveEnabled
-    keepTextOnClipboard = original.keepTextOnClipboard
-    rememberHudPosition = original.rememberHudPosition
+    originalToggleKey = draft.toggleKey
   }
 
   public func resetDraft() {
-    toggleKey = defaults.toggle.spec
-    holdKey = ""
-    autoEnterEnabled = false
-    autoEnterUnverified = false
-    voiceProcessingEnabled = false
-    microphoneInput = .automatic
-    speechEngine = .haas
-    externalControlEnabled = false
-    recordingSaveEnabled = false
-    keepTextOnClipboard = true
-    rememberHudPosition = true
+    draft = AppSettings()
     resetting = true
     savedMessage = nil
   }
@@ -225,21 +203,14 @@ public final class SettingsModel: ObservableObject {
   public func save() -> Bool {
     guard !loadFailed else { return false }
     do {
-      guard try store.contents() == loadedData else { throw HotkeySettingsError.changedOnDisk }
-      var settings = HotkeySettings(
-        toggleKey: resetting && toggleKey == defaults.toggle.spec ? nil : toggleKey,
-        holdKey: holdKey.isEmpty ? nil : holdKey,
-        autoEnterEnabled: autoEnterEnabled,
-        autoEnterUnverified: autoEnterUnverified,
-        voiceProcessingEnabled: voiceProcessingEnabled, microphoneInput: microphoneInput,
-        speechEngine: speechEngine, externalControlEnabled: externalControlEnabled,
-        recordingSaveEnabled: recordingSaveEnabled,
-        keepTextOnClipboard: keepTextOnClipboard, rememberHudPosition: rememberHudPosition)
+      guard try store.contents() == loadedData else { throw AppSettingsError.changedOnDisk }
+      var settings = draft
+      settings.toggleKey = resetting && toggleKey == defaults.toggle.spec ? nil : toggleKey
       // A CLI override is not editable here and must never become a persisted preference.
-      if overrides.toggle != nil { settings.toggleKey = original.toggleKey }
+      if toggleOverride != nil { settings.toggleKey = originalToggleKey }
       // Preferences must also work on the next launch without temporary CLI overrides.
       _ = try settings.resolved(defaults: defaults)
-      _ = try settings.resolved(defaults: defaults, overrides: overrides)
+      _ = try settings.resolved(defaults: defaults, toggleOverride: toggleOverride)
       try store.save(settings)
       reload()
       savedMessage = "保存しました。次の録音から反映されます。"

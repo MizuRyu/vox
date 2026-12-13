@@ -9,16 +9,9 @@ import VoxCore
 final class RecordingSession {
   /// 1 行書いたら捨てる。捨てた後の経路は行を足さない（破棄とマイク不許可も同じ扱い）。
   var metrics: MetricsSession?
-  let autoEnterEnabled: Bool
-  let autoEnterUnverified: Bool
-  let keepTextOnClipboard: Bool
-  let voiceProcessingEnabled: Bool
-  let microphoneInput: MicrophoneInput
-  let speechEngine: SpeechEngine
+  let settings: AppSettings
   /// ADR-026。設定がオンの回だけ持つ。確定まで進んだら JSON を書き、それ以外は消す。
   let recordingWriter: RecordingWriter?
-  /// 書き出した計測の行。保存する録音の JSON に同じものを入れる。
-  var flushedMetrics: MetricsRecord?
   /// ADR-019。トグル ON 時に読んだ辞書。録音中にファイルを変えてもこの回には効かない。
   let dictionary: DictionaryTable
   /// R16。トグル ON 時の前面アプリ。確定までここに固定する。
@@ -46,18 +39,14 @@ final class RecordingSession {
   var task: Task<Void, Never>?
 
   init(
-    toggleOnMilliseconds: Double, settings: SettingsCoordinator, dictionary: DictionaryTable,
-    target: NSRunningApplication?, handsFree: HandsFreePolicy? = nil, resumedFromDiscard: Bool = false
+    toggleOnMilliseconds: Double, settings: AppSettings, dictionary: DictionaryTable,
+    target: NSRunningApplication?, handsFree: HandsFreePolicy? = nil, resumedFromDiscard: Bool = false,
+    recordingStore: RecordingStore = .standard
   ) {
     self.handsFree = handsFree
     self.resumedFromDiscard = resumedFromDiscard
-    autoEnterEnabled = settings.autoEnterEnabled
-    autoEnterUnverified = settings.autoEnterUnverified
-    keepTextOnClipboard = settings.keepTextOnClipboard
-    voiceProcessingEnabled = settings.voiceProcessingEnabled
-    microphoneInput = settings.microphoneInput
-    speechEngine = settings.speechEngine
-    recordingWriter = settings.recordingSaveEnabled ? RecordingStore.standard.makeWriter() : nil
+    self.settings = settings
+    recordingWriter = settings.recordingSaveEnabled ? recordingStore.makeWriter() : nil
     self.dictionary = dictionary
     self.target = target
     injectionTarget = target.map {
@@ -67,7 +56,7 @@ final class RecordingSession {
     }
     var metrics = MetricsSession(toggleOnMilliseconds: toggleOnMilliseconds)
     metrics.targetApp = target?.bundleIdentifier
-    metrics.speechModel = speechEngine.modelIdentifier
+    metrics.speechModel = settings.speechEngine.modelIdentifier
     self.metrics = metrics
   }
 }

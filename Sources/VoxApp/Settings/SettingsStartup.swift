@@ -8,18 +8,18 @@ public struct SettingsStartup {
 
   public init(
     store: SettingsStore, defaults: HotkeyConfiguration,
-    overrides: HotkeyOverrides = .init(), settingsOnly: Bool = false
+    toggleOverride: String? = nil, settingsOnly: Bool = false
   ) throws {
-    var saved: HotkeySettings
+    var saved: AppSettings
     var warning: String?
     do {
       saved = try store.load()
     } catch {
       warning = error.localizedDescription + " 初期設定で起動します。"
-      saved = HotkeySettings()
+      saved = AppSettings()
     }
     do {
-      configuration = try saved.resolved(defaults: defaults, overrides: overrides)
+      configuration = try saved.resolved(defaults: defaults, toggleOverride: toggleOverride)
     } catch {
       if settingsOnly {
         // The editor must remain reachable to repair preferences/CLI conflicts.
@@ -27,7 +27,7 @@ public struct SettingsStartup {
         warning = error.localizedDescription + " 設定または起動引数を確認してください。"
       } else if (try? saved.resolved(defaults: defaults)) == nil {
         // Recover a saved/default collision only after applying CLI precedence.
-        configuration = try HotkeySettings().resolved(defaults: defaults, overrides: overrides)
+        configuration = try AppSettings().resolved(defaults: defaults, toggleOverride: toggleOverride)
         warning = error.localizedDescription + " 初期設定で起動します。"
       } else {
         // A conflict introduced by an explicit CLI override is a usage error.

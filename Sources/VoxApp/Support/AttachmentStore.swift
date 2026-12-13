@@ -24,7 +24,7 @@ struct AttachmentStore: Sendable {
     return AttachmentStore(root: base.appendingPathComponent("vox/attachments"))
   }
 
-  func save(_ data: Data, kind: AttachmentImageKind, at date: Date = Date()) -> SaveOutcome {
+  func save(_ data: Data, kind: AttachmentImageKind, at date: Date = Date(), logFinalText: Bool = false) -> SaveOutcome {
     guard AttachmentImageKind.accepts(byteCount: data.count) else {
       voxLog("attachment_rejected kind=\(kind.rawValue) bytes=\(data.count)")
       return .failed
@@ -38,7 +38,7 @@ struct AttachmentStore: Sendable {
         try PrivateFileIO.write(data, creating: file)
         voxLog(
           "attachment_saved kind=\(kind.rawValue) bytes=\(data.count) "
-            + "path=\(voxLoggable(path: file.path))")
+            + "path=\(voxLoggable(path: file.path, logFinalText: logFinalText))")
         return .saved(file.path)
       } catch {
         voxLog("attachment_save_failed kind=\(kind.rawValue) bytes=\(data.count)")

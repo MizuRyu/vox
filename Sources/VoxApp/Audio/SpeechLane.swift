@@ -64,6 +64,8 @@ final class SpeechLane {
   static let segmentFinalizeTimeoutMilliseconds = 1_000.0
 
   let levels = AudioLevelTracker()
+  /// Opt-in metadata diagnostics. Never retains audio samples or recognized text.
+  var audioDiagnosticsEnabled = false
 
   /// committed / tentative と、文末の約物を補ってよいか。committed は追記専用（ADR-002）。
   var onTextUpdate: (@MainActor (String, String, Bool) -> Void)?
@@ -321,13 +323,13 @@ final class SpeechLane {
     var debugLastLogMilliseconds = voxNowMilliseconds()
     var diagnosticLastMilliseconds = -Double.infinity
     var diagnosticCount = 0
-    run.feedTask = Task { @MainActor in
+    run.feedTask = Task { @MainActor [weak self] in
       for await box in bufferStream {
         do {
           // Inspect each source channel before the legacy mono downmix, only on explicit request.
           // Numbers cannot identify a channel as a microphone or echo reference; retain that uncertainty.
           let diagnosticNow = voxNowMilliseconds()
-          if VoxConfig.audioDiagnosticsEnabled, diagnosticCount < 16,
+          if self?.audioDiagnosticsEnabled == true, diagnosticCount < 16,
             diagnosticNow - diagnosticLastMilliseconds >= 1_000 {
             voxLog("audio_capture_format " + AudioCaptureDiagnostics.formatSummary(box.buffer.format))
             voxLog("audio_capture_levels " + AudioCaptureDiagnostics.channelSummary(box.buffer))

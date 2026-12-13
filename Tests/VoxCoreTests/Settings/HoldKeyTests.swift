@@ -117,28 +117,28 @@ struct HoldKeyTests {
   @Test("hold_key reads modifier names saved by earlier versions and chords, and rejects the rest")
   func holdKeyDecoding() throws {
     let missing = try JSONDecoder().decode(
-      HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
+      AppSettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(try missing.resolved(defaults: .standard).hold == nil, "hold enabled by default")
     let saved = try JSONDecoder().decode(
-      HotkeySettings.self, from: Data("{\"schema_version\":1,\"hold_key\":\"right_cmd\"}".utf8))
+      AppSettings.self, from: Data("{\"schema_version\":1,\"hold_key\":\"right_cmd\"}".utf8))
     #expect(try saved.resolved(defaults: .standard).hold == .modifier(.rightCommand))
-    let chord = try HotkeySettings(holdKey: "opt+space").resolved(defaults: .standard)
+    let chord = try AppSettings(holdKey: "opt+space").resolved(defaults: .standard)
     #expect(chord.hold == .chord(try HotkeyBinding.parse("opt+space")))
-    #expect(try HotkeySettings(holdKey: "f8").resolved(defaults: .standard).hold?.label == "F8")
+    #expect(try AppSettings(holdKey: "f8").resolved(defaults: .standard).hold?.label == "F8")
     for value in ["caps", "a", "space", "shift+a", "ctrl+escape"] {
       #expect(throws: (any Error).self, "\(value) を受理した") {
-        _ = try HotkeySettings(holdKey: value).resolved(defaults: .standard)
+        _ = try AppSettings(holdKey: value).resolved(defaults: .standard)
       }
     }
   }
 
   @Test("a hold chord cannot reuse the recording key")
   func holdChordMustBeUnique() {
-    #expect(throws: HotkeySettingsError.self) {
-      _ = try HotkeySettings(holdKey: "cmd+shift+space").resolved(defaults: .standard)
+    #expect(throws: AppSettingsError.self) {
+      _ = try AppSettings(holdKey: "cmd+shift+space").resolved(defaults: .standard)
     }
-    #expect(throws: HotkeySettingsError.self) {
-      _ = try HotkeySettings(toggleKey: "ctrl+k", holdKey: "ctrl+k").resolved(defaults: .standard)
+    #expect(throws: AppSettingsError.self) {
+      _ = try AppSettings(toggleKey: "ctrl+k", holdKey: "ctrl+k").resolved(defaults: .standard)
     }
   }
 
@@ -158,11 +158,11 @@ struct HoldKeyTests {
 
   @Test("hold_key round-trips and is omitted when unused")
   func holdKeyEncoding() throws {
-    let encoded = try JSONEncoder().encode(HotkeySettings(holdKey: "fn"))
+    let encoded = try JSONEncoder().encode(AppSettings(holdKey: "fn"))
     #expect(String(bytes: encoded, encoding: .utf8)?.contains("\"hold_key\":\"fn\"") == true)
-    let decoded = try JSONDecoder().decode(HotkeySettings.self, from: encoded)
+    let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
     #expect(decoded.holdKey == "fn")
-    let unused = try JSONEncoder().encode(HotkeySettings())
+    let unused = try JSONEncoder().encode(AppSettings())
     #expect(String(bytes: unused, encoding: .utf8)?.contains("hold_key") == false)
   }
 }

@@ -55,16 +55,16 @@ struct MicrophoneInputTests {
 
   @Test("旧設定は自動になり、全選択肢を往復し、不正な指定は拒否する")
   func settingsPersistence() throws {
-    let legacy = try JSONDecoder().decode(HotkeySettings.self, from: Data(#"{"schema_version":1}"#.utf8))
+    let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"schema_version":1}"#.utf8))
     #expect(legacy.microphoneInput == .automatic)
     for selection in [MicrophoneInput.automatic, .systemDefault, .device("synthetic-uid")] {
-      let saved = HotkeySettings(microphoneInput: selection)
-      let decoded = try JSONDecoder().decode(HotkeySettings.self, from: JSONEncoder().encode(saved))
+      let saved = AppSettings(microphoneInput: selection)
+      let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(saved))
       #expect(decoded.microphoneInput == selection)
     }
     for value in [#"{"mode":"invalid"}"#, #"{"mode":"device"}"#, #"{"mode":"device","uid":""}"#] {
       #expect(throws: (any Error).self) {
-        try JSONDecoder().decode(HotkeySettings.self, from: Data("{\"schema_version\":1,\"microphone_input\":\(value)}".utf8))
+        try JSONDecoder().decode(AppSettings.self, from: Data("{\"schema_version\":1,\"microphone_input\":\(value)}".utf8))
       }
     }
   }

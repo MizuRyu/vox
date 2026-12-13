@@ -14,31 +14,31 @@ public struct SettingsStore: Sendable {
     let manager = FileManager.default
     guard let attributes = try? manager.attributesOfItem(atPath: url.path) else {
       if !manager.fileExists(atPath: url.path) { return nil }
-      throw HotkeySettingsError.unreadableFile
+      throw AppSettingsError.unreadableFile
     }
     guard attributes[.type] as? FileAttributeType == .typeRegular else {
-      throw HotkeySettingsError.unreadableFile
+      throw AppSettingsError.unreadableFile
     }
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     let data = try handle.read(upToCount: 65_537) ?? Data()
-    guard data.count <= 65_536 else { throw HotkeySettingsError.unreadableFile }
+    guard data.count <= 65_536 else { throw AppSettingsError.unreadableFile }
     return data
   }
 
-  public func load() throws -> HotkeySettings {
+  public func load() throws -> AppSettings {
     try decode(contents())
   }
 
-  public func decode(_ data: Data?) throws -> HotkeySettings {
-    guard let data else { return HotkeySettings() }
-    let settings: HotkeySettings
-    do { settings = try JSONDecoder().decode(HotkeySettings.self, from: data) } catch { throw HotkeySettingsError.unreadableFile }
+  public func decode(_ data: Data?) throws -> AppSettings {
+    guard let data else { return AppSettings() }
+    let settings: AppSettings
+    do { settings = try JSONDecoder().decode(AppSettings.self, from: data) } catch { throw AppSettingsError.unreadableFile }
     try settings.validate()
     return settings
   }
 
-  public func save(_ settings: HotkeySettings) throws {
+  public func save(_ settings: AppSettings) throws {
     try settings.validate()
     _ = try contents() // Reject symlinks and special files before replacing anything.
     let parent = url.deletingLastPathComponent()
@@ -52,7 +52,7 @@ public struct SettingsStore: Sendable {
     defer { try? manager.removeItem(at: temporary) }
     guard manager.createFile(atPath: temporary.path, contents: data,
       attributes: [.posixPermissions: 0o600])
-    else { throw HotkeySettingsError.unreadableFile }
+    else { throw AppSettingsError.unreadableFile }
     if manager.fileExists(atPath: url.path) {
       _ = try manager.replaceItemAt(url, withItemAt: temporary)
     } else {

@@ -85,7 +85,7 @@ public enum HoldShortcut: Equatable, Sendable {
     let binding = try HotkeyBinding.parse(value)
     try binding.validateForSettings()
     // 押している間の Esc は録音の破棄なので、Esc を含む組み合わせとは区別できない。
-    guard binding.keyCode != Self.escapeKeyCode else { throw HotkeySettingsError.invalidShortcut(value) }
+    guard binding.keyCode != Self.escapeKeyCode else { throw AppSettingsError.invalidShortcut(value) }
     return .chord(binding)
   }
 

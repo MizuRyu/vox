@@ -1,6 +1,6 @@
 import Foundation
 
-public enum HotkeySettingsError: Error, LocalizedError {
+public enum AppSettingsError: Error, LocalizedError {
   case invalidShortcut(String)
   case modifierRequired
   case duplicateShortcuts
@@ -32,14 +32,6 @@ public struct HotkeyConfiguration: Equatable, Sendable {
   }
 }
 
-public struct HotkeyOverrides: Sendable {
-  public var toggle: String?
-
-  public init(toggle: String? = nil) {
-    self.toggle = toggle
-  }
-}
-
 public enum SpeechEngine: String, Codable, CaseIterable, Sendable {
   case haas
   case cohere2b = "cohere-2b"
@@ -56,7 +48,7 @@ public enum SpeechEngine: String, Codable, CaseIterable, Sendable {
   }
 }
 
-public struct HotkeySettings: Codable, Equatable, Sendable {
+public struct AppSettings: Codable, Equatable, Sendable {
   public var schemaVersion: Int = 1
   public var toggleKey: String?
   /// ADR-037 / 039。押している間だけ録音するキー（修飾キー名か組み合わせ）。nil は使わない。
@@ -139,22 +131,22 @@ public struct HotkeySettings: Codable, Equatable, Sendable {
   }
 
   public func validate() throws {
-    guard schemaVersion == 1 else { throw HotkeySettingsError.unsupportedVersion }
+    guard schemaVersion == 1 else { throw AppSettingsError.unsupportedVersion }
     try microphoneInput.validate()
     if let toggleKey { try HotkeyBinding.parse(toggleKey).validateForSettings() }
     if let holdKey { _ = try HoldShortcut.parse(holdKey) }
   }
 
   public func resolved(
-    defaults: HotkeyConfiguration, overrides: HotkeyOverrides = .init()
+    defaults: HotkeyConfiguration, toggleOverride: String? = nil
   ) throws -> HotkeyConfiguration {
     try validate()
-    let toggle = try HotkeyBinding.parse(overrides.toggle ?? toggleKey ?? defaults.toggle.spec)
+    let toggle = try HotkeyBinding.parse(toggleOverride ?? toggleKey ?? defaults.toggle.spec)
     // 起動引数の指定も設定画面と同じ規則で弾く（`--toggle-key a` で全アプリの `a` を飲まない）。
     try toggle.validateForSettings()
     let hold = try holdKey.map(HoldShortcut.parse)
     if hold?.chord == toggle {
-      throw HotkeySettingsError.duplicateShortcuts
+      throw AppSettingsError.duplicateShortcuts
     }
     return HotkeyConfiguration(toggle: toggle, hold: hold)
   }

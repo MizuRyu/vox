@@ -204,7 +204,8 @@ final class VoxPanel: NSPanel {
 
 @MainActor
 final class HudPanel {
-  let model = HudModel()
+  let model: HudModel
+  let textEntryEnabled: Bool
   private let panel: VoxPanel
   private static let originKey = "voxHudOrigin"
   private var rememberPosition = true
@@ -213,7 +214,9 @@ final class HudPanel {
   /// 畳んだときの高さ（mock の三段）。展開時はここから本文の分だけ伸びる。
   private static let collapsedHeight: CGFloat = 132
 
-  init() {
+  init(textEntryEnabled: Bool = true, logFinalText: Bool = false) {
+    self.textEntryEnabled = textEntryEnabled
+    model = HudModel(logFinalText: logFinalText)
     panel = VoxPanel(
       contentRect: NSRect(x: 0, y: 0, width: 680, height: HudPanel.collapsedHeight),
       styleMask: [.borderless, .nonactivatingPanel],
@@ -246,7 +249,7 @@ final class HudPanel {
       guard let self else { return }
       guard panel.isVisible else { return }
       resize()
-      guard VoxConfig.textEntryEnabled else { return }
+      guard textEntryEnabled else { return }
       panel.makeKey()
       model.focusToken += 1
     }
@@ -263,7 +266,7 @@ final class HudPanel {
     // orderFrontRegardless + makeKey。makeKeyAndOrderFront も NSApp.activate も呼ばない
     // （アプリを activate すると前面アプリが変わる。R14 の前提）。
     panel.orderFrontRegardless()
-    if VoxConfig.textEntryEnabled {
+    if textEntryEnabled {
       panel.makeKey()
       model.focusToken += 1
     }
@@ -278,7 +281,7 @@ final class HudPanel {
 
   /// 設定を閉じたあとに key を取り直す。
   func makeKeyAgain() {
-    guard VoxConfig.textEntryEnabled, panel.isVisible else { return }
+    guard textEntryEnabled, panel.isVisible else { return }
     panel.orderFrontRegardless()
     panel.makeKey()
     model.focusToken += 1

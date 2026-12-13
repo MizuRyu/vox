@@ -510,17 +510,3 @@ final class HotkeyMonitor {
     return .pass
   }
 }
-
-/// 起動オプションから渡す設定。Launch/Startup.swift が `application.run()` の前に設定する。
-enum VoxConfig {
-  /// Opt-in metadata diagnostics. Never retains audio samples or recognized text.
-  @MainActor static var audioDiagnosticsEnabled = false
-  nonisolated(unsafe) static var toggleChord: KeyChord = .commandShiftSpace
-  /// 確定テキストの全文を stderr に出す。発話内容は私的なので既定はオフ (--log-text で有効)。
-  nonisolated(unsafe) static var logFinalText = false
-  /// R18 フィラー除去 (--no-filler-removal で無効)。
-  nonisolated(unsafe) static var fillerRemovalEnabled = true
-  /// R14 のテキスト入力の割り込み (--no-edit-mode で無効)。
-  /// 無効にすると HUD を key window にしないので、キーは前面アプリに流れる（M1 の挙動）。
-  nonisolated(unsafe) static var textEntryEnabled = true
-}

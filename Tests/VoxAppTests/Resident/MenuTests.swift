@@ -13,13 +13,13 @@ func mainMenuChecks() throws {
     "vox-menu-checks-\(UUID().uuidString)")
   defer { try? FileManager.default.removeItem(at: root) }
   let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-  try store.save(HotkeySettings())
+  try store.save(AppSettings())
   let settings = SettingsController(
     store: store, defaults: .standard, configuration: .standard)
   let coordinator = ResidentCoordinator(
-    metricsPath: root.appendingPathComponent("metrics.jsonl").path,
-    historyPath: root.appendingPathComponent("history.jsonl").path,
-    settings: settings, settingsOnly: false, isBundled: false, log: nil, logError: nil)
+    options: VoxOptions(metricsPath: root.appendingPathComponent("metrics.jsonl").path,
+      historyPath: root.appendingPathComponent("history.jsonl").path),
+    settings: settings, isBundled: false, log: nil, logError: nil)
 
   let menu = makeMainMenu(target: coordinator)
   let window = try #require(

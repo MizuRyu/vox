@@ -9,7 +9,7 @@ final class SettingsCoordinator {
   private let hud: HudPanel
   private let hotkeys: HotkeyMonitor
   private weak var lane: SpeechLane?
-  private var phase = SettingsPresentationState.Phase.idle
+  private var phase = SessionPhase.idle
 
   init(
     controller: SettingsController, hud: HudPanel, hotkeys: HotkeyMonitor
@@ -22,35 +22,28 @@ final class SettingsCoordinator {
   func connect() {
     controller.onConfigurationChange = { [weak self] configuration in
       guard let self else { return }
-      VoxConfig.toggleChord = configuration.toggle
-      hotkeys.toggleChord = configuration.toggle
-      hotkeys.hold = configuration.hold
-      hud.model.toggleShortcutLabel = configuration.toggle.label
+      apply(configuration)
       updateStandby()
     }
     controller.onClose = { [weak self] in
       guard let self else { return }
-      switch controller.focusAfterClosing(textEntryEnabled: VoxConfig.textEntryEnabled) {
-      case .hud: hud.makeKeyAgain()
-      case .none: break
+      if controller.shouldFocusHudAfterClosing(textEntryEnabled: hud.textEntryEnabled) {
+        hud.makeKeyAgain()
       }
     }
     hud.model.onSettings = { [weak self] in self?.controller.show() }
-    hud.model.toggleShortcutLabel = controller.activeConfiguration.toggle.label
-    hotkeys.hold = controller.activeConfiguration.hold
+    apply(controller.activeConfiguration)
     // The settings window receives captured shortcuts before they can start/finish recording.
     hotkeys.isSuspended = { [weak self] in self?.controller.isKeyWindow == true }
   }
 
-  var autoEnterEnabled: Bool { controller.autoEnterEnabled }
-  var autoEnterUnverified: Bool { controller.autoEnterUnverified }
-  var voiceProcessingEnabled: Bool { controller.voiceProcessingEnabled }
-  var microphoneInput: MicrophoneInput { controller.microphoneInput }
-  var speechEngine: SpeechEngine { controller.speechEngine }
-  var externalControlEnabled: Bool { controller.externalControlEnabled }
-  var recordingSaveEnabled: Bool { controller.recordingSaveEnabled }
-  var rememberHudPosition: Bool { controller.rememberHudPosition }
-  var keepTextOnClipboard: Bool { controller.keepTextOnClipboard }
+  private func apply(_ configuration: HotkeyConfiguration) {
+    hotkeys.toggleChord = configuration.toggle
+    hotkeys.hold = configuration.hold
+    hud.model.toggleShortcutLabel = configuration.toggle.label
+  }
+
+  var snapshot: AppSettings { controller.snapshot }
 
   func listen() { controller.listen() }
   func reload() { controller.reload() }
@@ -62,7 +55,7 @@ final class SettingsCoordinator {
     updateStandby()
   }
 
-  func transition(to phase: SettingsPresentationState.Phase) {
+  func transition(to phase: SessionPhase) {
     self.phase = phase
     controller.transition(to: phase)
     updateStandby()
@@ -70,6 +63,6 @@ final class SettingsCoordinator {
 
   private func updateStandby() {
     guard phase == .idle else { return }
-    lane?.setStandbyEngine(speechEngine)
+    lane?.setStandbyEngine(snapshot.speechEngine)
   }
 }

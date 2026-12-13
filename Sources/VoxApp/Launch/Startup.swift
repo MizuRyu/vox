@@ -38,8 +38,7 @@ public func runVox(arguments: [String]) -> Never {
   let application = NSApplication.shared
   application.setActivationPolicy(isBundled ? .regular : .accessory)
   let delegate = ResidentCoordinator(
-    metricsPath: options.metricsPath ?? defaultMetricsPath(isBundled: isBundled),
-    historyPath: options.historyPath, settings: settings, settingsOnly: options.settingsOnly,
+    options: options, settings: settings,
     isBundled: isBundled, log: log, logError: logError)
   let mainMenu = makeMainMenu(target: delegate)
   application.mainMenu = mainMenu
@@ -74,7 +73,7 @@ private func makeSettingsController(options: VoxOptions) -> SettingsController {
   let startup: SettingsStartup
   do {
     startup = try SettingsStartup(store: store, defaults: defaults,
-      overrides: options.hotkeyOverrides, settingsOnly: options.settingsOnly)
+      toggleOverride: options.toggleOverride, settingsOnly: options.settingsOnly)
   } catch {
     voxWrite(Data((error.localizedDescription + "\n").utf8), to: .standardError)
     exit(64)
@@ -82,9 +81,8 @@ private func makeSettingsController(options: VoxOptions) -> SettingsController {
   if let warning = startup.warning {
     voxWrite(Data((warning + "\n").utf8), to: .standardError)
   }
-  VoxConfig.toggleChord = startup.configuration.toggle
   return SettingsController(store: store, defaults: defaults,
-    overrides: options.hotkeyOverrides, configuration: startup.configuration)
+    toggleOverride: options.toggleOverride, configuration: startup.configuration)
 }
 
 /// 権限のゲート。足りなければ手順を出して終了する（指示書「ホットキー」）。

@@ -126,8 +126,8 @@ func voxLog(_ line: String) {
 
 /// why: ファイルパスは本文と同じく私的（作業場所と選んだファイル名が残る）。
 /// 診断ログに出すのは `--log-text` の回だけにする。
-func voxLoggable(path: String) -> String {
-  VoxConfig.logFinalText ? path : "-"
+func voxLoggable(path: String, logFinalText: Bool) -> String {
+  logFinalText ? path : "-"
 }
 
 /// why: 書き込みは best-effort。stderr がログファイルに向いている bundled 起動では

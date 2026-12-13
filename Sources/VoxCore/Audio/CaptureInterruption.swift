@@ -28,7 +28,7 @@ public enum CaptureInterruptionOutcome: Equatable, Sendable {
   case ignore
 
   public static func decide(
-    phase: SettingsPresentationState.Phase, head: String, tentative: String, tail: String
+    phase: SessionPhase, head: String, tentative: String, tail: String
   ) -> Self {
     switch phase {
     case .recording:

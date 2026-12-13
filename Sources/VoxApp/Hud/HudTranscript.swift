@@ -62,7 +62,11 @@ public final class HudModel: ObservableObject {
 
   public static let expandedKey = "voxHudExpanded"
 
-  public init() {}
+  let logFinalText: Bool
+
+  public init(logFinalText: Bool = false) {
+    self.logFinalText = logFinalText
+  }
 
   /// 3 区画をこの並びで組むのはここだけ。並びの規則は `TranscriptBuffer` が持つ（T21）。
   public var transcript: TranscriptBuffer {
@@ -597,8 +601,9 @@ public final class TranscriptTextView: NSTextView {
     _ data: Data, kind: AttachmentImageKind, coordinator: TranscriptEditor.Coordinator,
     store: AttachmentStore = .standard
   ) {
+    let logFinalText = coordinator.model.logFinalText
     coordinator.model.trackAttachment { [weak self] in
-      let outcome = await Task.detached { store.save(data, kind: kind) }.value
+      let outcome = await Task.detached { store.save(data, kind: kind, logFinalText: logFinalText) }.value
       guard !Task.isCancelled, let self, let coordinator = self.coordinator else { return }
       switch TranscriptImagePaste.result(
         for: outcome, homeDirectory: NSHomeDirectory()) {

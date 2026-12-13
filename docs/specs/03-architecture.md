@@ -6,7 +6,7 @@
 
 **native Swift/SwiftUI の本体**。HaasとCohereの選択時に speech.cpp の認識ワーカーを子プロセスとして使います。Python と WebView は使いません。
 
-現在の経路は `SpeechLane`（入力・変換・保存）→ `SpeechRecognizer`（`HaasSpeechRecognizer` / `AppleSpeechRecognizer`）→ `SpeechLane`（確定追記・世代管理）→ `VoxController`（辞書の表記置換 → フィラー除去 → 句読点。`CommittedText.clean`）→ HUD → `Injector`。
+現在の経路は `SpeechLane`（入力・変換・保存）→ `SpeechRecognizer`（`HaasSpeechRecognizer` / `AppleSpeechRecognizer`）→ `SpeechLane`（確定追記・世代管理）→ `VoxController`（辞書の表記置換 → フィラー除去 → 句読点。`CommittedText.clean`）→ HUD → `InsertionCoordinator` → `Injector`。
 録音セッションと認識実行は 1 回分の値として生成・破棄します（`RecordingSession` と `RecognitionRun`）。
 長寿命の `VoxController` / `SpeechLane` は現在の録音を1つだけ持ち、開始で作って終了で捨てます。HaasまたはCohereの選択中の取得済みモデルは、ホットキーを有効にしたあとに先読みし、確定・通常の破棄・待機時間の経過では正常なワーカーを保持します。モデルを切り替えると旧ワーカーの終了後に新しい認識器を準備します。Appleへの切替時とVox終了時には解放します（[ADR-034](../adr/034-haas-hot-standby.md)）。
 以下の図は確定レーンを含む将来構成であり、RingBuffer・ConfirmLaneは現在の本体には未実装です。現在のSilero VADはHaasWorker内で動きます。
@@ -112,7 +112,7 @@ AUHAL からは機器のサンプルレートとチャンネル数の float32 �
 
 ### 押している間だけ録音（[ADR-037](../adr/037-hold-to-talk-key.md)、[ADR-039](../adr/039-hold-to-talk-any-shortcut.md)）
 
-`hold_key` は `HoldShortcut`（VoxCore）に解釈する。修飾キー名なら `.modifier(HoldKey)`、それ以外は録音キーと同じ規則の組み合わせ `.chord(HotkeyBinding)`。録音キーと同じ組み合わせは `HotkeySettings.resolved` が、`Esc` を含む組み合わせは `HoldShortcut.parse` が弾く。
+`hold_key` は `HoldShortcut`（VoxCore）に解釈する。修飾キー名なら `.modifier(HoldKey)`、それ以外は録音キーと同じ規則の組み合わせ `.chord(HotkeyBinding)`。録音キーと同じ組み合わせは `AppSettings.resolved` が、`Esc` を含む組み合わせは `HoldShortcut.parse` が弾く。
 
 組み合わせは keyDown が一致した時点で `.holdBegan` を出し、そのキーの keyDown・キーリピート・keyUp を飲む。keyUp の後、組み合わせの修飾キーと `fn` もすべて離した時点で `.holdEnded` を出す。離したかはハードウェアの修飾キーの状態（`CGEventSource.flagsState(.hidSystemState)`、貼り付け後の Enter と同じ基準）で見る（⌃・⇧・⌥ を押したまま確定すると貼り付けが修飾キーの解放待ちで打ち切られ、⌘・`fn` を押したままだと貼り付け後の Enter が見送られる）。新しい長押しで録音が始まったら、前の長押しの解放では確定しない。修飾キーを先に離しても、設定画面が前に出ても、keyUp までは同じキーの keyDown を飲み続ける。keyUp の後（修飾キーの解放待ち）の同じキーの押下は、同じ組み合わせなら押し続けとみなし、それ以外はほかのショートカットに渡す。押下を受けた組み合わせを覚え、押している間は別の組み合わせで上書きしない。キーリピートからは追跡を始めない。待機中でないときの押下も飲むだけで何も起こさない。Vox 自身が送る `⌘V`・Return は送信元の `userData`（`Injector.syntheticEventUserData`）で見分け、判定に回さない。event tap の再有効化では `CGEventSource.keyState` でキーが離されていないかを確かめる。押している間の `Esc` は、組み合わせの修飾を除いて照合し直す。
 

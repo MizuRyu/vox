@@ -12,14 +12,11 @@ import VoxCore
 
 @MainActor
 final class VoxController {
-  private typealias State = SettingsPresentationState.Phase
-
-  private let hud = HudPanel()
+  private let hud: HudPanel
+  private let fillerRemovalEnabled: Bool
   private let lane = SpeechLane()
-  private let injector = Injector()
+  private let insertion: InsertionCoordinator
   private let hotkeys = HotkeyMonitor()
-  private let metrics: MetricsWriter
-  private let history: HistoryWriter
   private let settings: SettingsCoordinator
   private let dictionary = DictionaryStore.standard
 
@@ -28,7 +25,7 @@ final class VoxController {
   var performHotkeysTapEnable: ((() -> Void) -> Bool) = { action in action(); return true }
   var onHotkeysReenableBlocked: (() -> Void)?
 
-  private var state = State.idle {
+  private var state = SessionPhase.idle {
     didSet {
       settings.transition(to: state)
       onResidentPhaseChange?(residentPhase, nil)
@@ -41,9 +38,10 @@ final class VoxController {
   private var discardedTranscript = DiscardedTranscript()
   var hasDiscardedText: Bool { discardedTranscript.text != nil }
 
-  init(metrics: MetricsWriter, history: HistoryWriter, settings: SettingsController) {
-    self.metrics = metrics
-    self.history = history
+  init(metrics: MetricsWriter, history: HistoryWriter, settings: SettingsController, options: VoxOptions = VoxOptions()) {
+    hud = HudPanel(textEntryEnabled: options.textEntryEnabled, logFinalText: options.logFinalText)
+    fillerRemovalEnabled = options.fillerRemovalEnabled
+    insertion = InsertionCoordinator(hud: hud, lane: lane, metrics: metrics, history: history)
     self.settings = SettingsCoordinator(
       controller: settings, hud: hud, hotkeys: hotkeys)
   }
@@ -65,7 +63,7 @@ final class VoxController {
     hotkeys.wantsEscape = { [weak self] in
       guard let self, !hud.model.isComposing else { return false }
       return state == .starting || state == .recording
-        || (state == .finishing && recording?.autoEnterEnabled == true)
+        || (state == .finishing && recording?.settings.autoEnterEnabled == true)
     }
     hotkeys.wantsHold = { [weak self] in self?.state == .idle }
     hotkeys.holdOwnsRecording = { [weak self] in self?.recording?.finishesOnRelease == true }
@@ -76,9 +74,13 @@ final class VoxController {
     }
     hotkeys.performTapEnable = { [weak self] action in self?.performHotkeysTapEnable(action) ?? false }
     hotkeys.onTapReenableBlocked = { [weak self] in self?.onHotkeysReenableBlocked?() }
-    hotkeys.toggleChord = VoxConfig.toggleChord
     if enableHotkeys { try self.enableHotkeys() }
     settings.listen()
+  }
+
+  var audioDiagnosticsEnabled: Bool {
+    get { lane.audioDiagnosticsEnabled }
+    set { lane.audioDiagnosticsEnabled = newValue }
   }
 
   var isHotkeysRunning: Bool { hotkeys.isRunning }
@@ -125,14 +127,14 @@ final class VoxController {
 
   func copyDiscardedText() {
     guard let text = discardedTranscript.text else { return }
-    injector.copyToClipboard(text: text)
+    insertion.copyToClipboard(text: text)
   }
 
   /// ADR-022。ほかのアプリからの録音操作。受け付けなかった理由を返す（nil は受け付けた）。
   func performExternal(_ command: ExternalCommand) -> String? {
     // 画面の外で設定ファイルがオフにされた直後でも通さないよう、判定の前に読み直す。
     settings.reload()
-    switch command.decision(phase: residentPhase, enabled: settings.externalControlEnabled) {
+    switch command.decision(phase: residentPhase, enabled: settings.snapshot.externalControlEnabled) {
     case .begin(let options): return beginExternally(options)
     case .finish:
       handle(.toggle(atMilliseconds: voxNowMilliseconds()))
@@ -263,7 +265,7 @@ final class VoxController {
   private func clean(_ text: String, into recording: RecordingSession, completesSentence: Bool = false) -> String {
     let removal = CommittedText.clean(
       text, dictionary: recording.dictionary,
-      fillerRemovalEnabled: VoxConfig.fillerRemovalEnabled, completingSentence: completesSentence)
+      fillerRemovalEnabled: fillerRemovalEnabled, completingSentence: completesSentence)
     recording.metrics?.fillerRemovedCount += removal.removedCount
     return removal.text
   }
@@ -285,11 +287,11 @@ final class VoxController {
     let target = targetOverride ?? (ResidentTargetPolicy.isEligible(
       bundleIdentifier: frontmost?.bundleIdentifier) ? frontmost : nil)
     let recording = RecordingSession(
-      toggleOnMilliseconds: toggleOnMilliseconds, settings: settings,
+      toggleOnMilliseconds: toggleOnMilliseconds, settings: settings.snapshot,
       dictionary: dictionary.load(), target: target, handsFree: handsFree, resumedFromDiscard: !initialText.isEmpty)
     self.recording = recording
     hud.prepareForRecording(initialText: initialText)
-    hud.show(rememberPosition: settings.rememberHudPosition)
+    hud.show(rememberPosition: recording.settings.rememberHudPosition)
     voxLog("target_app fixed=\(target?.bundleIdentifier ?? "-")")
     recording.task = Task { @MainActor in
       do {
@@ -301,8 +303,9 @@ final class VoxController {
           return
         }
         guard proceed(recording) else { close(); return }
-        let analyzerStart = try await lane.start(speechEngine: recording.speechEngine, voiceProcessingEnabled: recording.voiceProcessingEnabled,
-          microphoneInput: recording.microphoneInput, recordingWriter: recording.recordingWriter)
+        let analyzerStart = try await lane.start(
+          speechEngine: recording.settings.speechEngine, voiceProcessingEnabled: recording.settings.voiceProcessingEnabled,
+          microphoneInput: recording.settings.microphoneInput, recordingWriter: recording.recordingWriter)
         recording.metrics?.analyzerStartMilliseconds = analyzerStart
         if recording.captureInterrupted {
           await lane.abort()
@@ -330,7 +333,7 @@ final class VoxController {
         voxLog("start_error \(message)")
         onResidentPhaseChange?(.error, "録音を開始できませんでした")
         recording.metrics?.error = "start_failed"
-        flushMetrics(recording)
+        insertion.flushMetrics(recording)
         // 起動に失敗した回は「1 確定」ではないので履歴には書かない。
         hud.model.notice = "録音を開始できませんでした: \(message)"
         closeAfter(milliseconds: 2500, residentPhaseAfterClose: .error)
@@ -360,42 +363,6 @@ final class VoxController {
   /// 中断されていれば false。この回の非同期処理は、ここが false を返したら何もせずに畳む。
   private func proceed(_ session: RecordingSession) -> Bool {
     !Task.isCancelled && !isShuttingDown && recording === session
-  }
-
-  private func flushMetrics(_ recording: RecordingSession) {
-    guard var metricsSession = recording.metrics else { return }
-    metricsSession.pauseCommitCount += lane.automaticPauseCommitCount
-    metricsSession.speechOnsetMilliseconds = lane.levels.onsetMilliseconds
-    let record = metricsSession.record
-    metrics.append(record)
-    recording.flushedMetrics = record
-    recording.metrics = nil
-  }
-
-  /// R17。`finish` の全経路で 1 行書く。挿入の成否は行の中身で表す。
-  private func appendHistory(
-    _ recording: RecordingSession,
-    rawText: String, insertedText: String?, inserted: Bool, error: String?
-  ) {
-    let record = HistoryRecord(
-      at: HistoryStore.timestamp(Date()),
-      rawText: rawText,
-      cleanedText: hud.model.cleanedText,
-      insertedText: insertedText,
-      targetApp: recording.target?.bundleIdentifier,
-      inserted: inserted,
-      error: error,
-      edited: hud.model.edited)
-    history.append(record)
-    // ADR-026。履歴を書く回だけ録音を残す。計測の行は直前の flushMetrics で決まっている。
-    let metrics = recording.flushedMetrics
-    let captureStart = lane.levels.firstBufferMilliseconds
-    let segments = lane.finalTimings
-    recording.recordingWriter?.finish { [speechModel = recording.speechEngine.modelIdentifier] audio in
-      RecordingSidecar(
-        audio: audio, captureStartMilliseconds: captureStart, segments: segments, history: record,
-        metrics: metrics, speechModel: speechModel)
-    }
   }
 
   private func close() {
@@ -436,7 +403,7 @@ final class VoxController {
 
   /// ADR-020。発話の後に黙ったら、そこまでを確定する。締めが走っている間は判定しない。
   private func commitAfterPauseIfNeeded() {
-    guard let recording, recording.speechEngine == .apple, !lane.isSegmentFinalizePending,
+    guard let recording, recording.settings.speechEngine == .apple, !lane.isSegmentFinalizePending,
       recording.pauseCommit.shouldCommit(
         lastSpeechMilliseconds: lane.levels.lastSpeechMilliseconds, now: voxNowMilliseconds(),
         hasTentativeText: lane.hasTentativeText)
@@ -497,158 +464,21 @@ extension VoxController {
         guard proceed(recording) else { close(); return }
         recording.metrics?.finalizedMilliseconds = finalizedMilliseconds
 
-        // HUD は key window なので、まず key を返してから挿入経路に入る（R14 → R16）。
-        await closeInputForInsertion()
-        recording.metrics?.typedCharacters = hud.model.typedCharacters
-
-        // 挿入するのは HUD に見えているもの。フィラー除去も編集も反映済み（WYSIWYG）。
-        // T21。並びは head + tentative + tail（打った分は淡色の後ろ）。
-        let text = hud.model.transcript.text
-        recording.metrics?.finalTextLength = text.count
-        if VoxConfig.logFinalText && !recording.resumedFromDiscard {
-          voxLog("final_text \(text.replacingOccurrences(of: "\n", with: "\\n"))")
-        }
-
-        guard !text.isEmpty else {
-          voxLog("final_text empty")
-          recording.metrics?.error = "empty_text"
-          flushMetrics(recording)
-          appendHistory(
-            recording,
-            rawText: rawText, insertedText: nil, inserted: false, error: "empty_text")
-          close()
-          return
-        }
-
-        await insertFinalText(text, recording: recording, rawText: rawText)
+        await insertion.insertFinalized(recording, rawText: rawText)
+        // ADR-024。貼り付けや Enter が途中で止まっても HUD を残さない。本文は必要ならクリップボードに残っている。
+        close()
       } catch {
         await lane.abort()
         guard proceed(recording) else { close(); return }
         let message = String(describing: error)
         voxLog("finalize_error \(message)")
         onResidentPhaseChange?(.error, "確定できませんでした")
-        recording.metrics?.error = "finalize_failed"
-        let raw = recording.rawCommitted + recording.rawTentative
-        // ADR-017。何を貼るか決める前に key を返して画像の書き込みを待つ（本文にパスが入り切る）。
-        await closeInputForInsertion()
-        // 締めに失敗しても見えている本文は消さない。finalized_ms だけが取れない（nil のまま）。
-        guard
-          case .insert(let text) = FinalizeFallback.decide(
-            head: hud.model.head, tentative: hud.model.tentative, tail: hud.model.tail)
-        else {
-          flushMetrics(recording)
-          appendHistory(
-            recording,
-            rawText: raw, insertedText: nil, inserted: false,
-            error: "finalize_failed")
-          // ADR-024。確定の段階では文言を出さずに閉じる。理由は診断ログと履歴にある。
-          close()
-          onResidentPhaseChange?(.error, nil)
-          return
-        }
-        await insertVisibleTranscript(recording, text: text, rawText: raw)
+        let fallback = await insertion.recoverAfterFinalizeFailure(recording)
+        // ADR-024。確定の段階では文言を出さずに閉じる。理由は診断ログと履歴にある。
+        close()
+        if fallback == .giveUp { onResidentPhaseChange?(.error, nil) }
       }
     }
-  }
-
-  /// 貼り付ける本文を読む前に HUD の key を返し、走っている画像の書き込みを待つ。
-  /// **順序が逆だと待っている間に新しいペーストが始まる**（key を返した後は HUD に ⌘V が届かない）。
-  private func closeInputForInsertion() async {
-    hud.resignKeyForInsertion()
-    await hud.model.awaitPendingAttachments()
-  }
-
-  /// 締めを通さずに、表示中の本文を挿入経路へ渡す。締めの失敗と入力デバイスの変化で共用。
-  private func insertVisibleTranscript(
-    _ recording: RecordingSession, text: String, rawText: String
-  ) async {
-    await closeInputForInsertion()
-    recording.metrics?.typedCharacters = hud.model.typedCharacters
-    recording.metrics?.finalTextLength = text.count
-    await insertFinalText(text, recording: recording, rawText: rawText)
-  }
-
-  private func insertFinalText(
-    _ text: String, recording: RecordingSession, rawText: String
-  ) async {
-    // R16: 挿入先が前面でなければ戻す。戻せなければ挿入しない。
-    let activation = await activateTargetIfNeeded(recording.target)
-    recording.metrics?.targetActivateMilliseconds = activation.milliseconds
-    if let activationError = activation.error {
-      injector.copyToClipboard(text: text)
-      recording.metrics?.error = activationError
-      flushMetrics(recording)
-      appendHistory(
-        recording,
-        rawText: rawText, insertedText: nil, inserted: false, error: activationError)
-      close()
-      return
-    }
-
-    guard let injectionTarget = recording.injectionTarget else {
-      recording.metrics?.error = "input_target_unknown"
-      flushMetrics(recording)
-      appendHistory(
-        recording,
-        rawText: rawText, insertedText: nil, inserted: false,
-        error: "input_target_unknown")
-      close()
-      return
-    }
-    let outcome = await injector.insert(text: text, target: injectionTarget,
-      autoEnterEnabled: recording.autoEnterEnabled, autoEnterUnverified: recording.autoEnterUnverified,
-      keepTextOnClipboard: recording.keepTextOnClipboard,
-      cancelAutoEnter: { recording.autoEnterCancelled || Task.isCancelled })
-    recording.metrics?.pastePostedMilliseconds = outcome.pastePostedMilliseconds
-    recording.metrics?.pasteReceivedMilliseconds = outcome.pasteReceivedMilliseconds
-    recording.metrics?.modifierWaitMilliseconds = outcome.modifierWaitMilliseconds
-    // T19。置いた文字数と、受領証の直後に自分で読み返した文字数。
-    // readback が全長なら「消費者が読んだ時点の pasteboard には全量が載っていた」と言える。
-    recording.metrics?.pastedCharacters = outcome.pastedCharacters
-    recording.metrics?.readbackCharacters = outcome.readbackCharacters
-    // 締めに失敗して退避してきた回は、挿入が成功しても finalize_failed を計測に残す。
-    // `a?.b = x ?? a?.b` は変更中の metrics を右辺で読み、排他アクセス違反で落ちる。
-    if let error = outcome.error { recording.metrics?.error = error }
-    flushMetrics(recording)
-    // クリップボードに載せて Cmd+V まで送った回は inserted_text を残す。
-    // 受領証が来なくてもテキストはクリップボードにあり、行方不明にはしない（R17）。
-    appendHistory(
-      recording,
-      rawText: rawText, insertedText: text,
-      inserted: outcome.pasteVerified, error: outcome.error)
-
-    // ADR-024。貼り付けや Enter が途中で止まっても HUD を残さない。本文は必要ならクリップボードに残っている。
-    close()
-  }
-
-  /// R16。前面が `targetApp` でなければ activate し、実際に前面になるまで最大 500ms 待つ。
-  /// 前面が変わっていない通常経路では activate を呼ばない（軸 A に上乗せしない）。
-  private func activateTargetIfNeeded(
-    _ target: NSRunningApplication?
-  ) async -> (milliseconds: Double?, error: String?) {
-    let workspace = NSWorkspace.shared
-    guard let target,
-      ActivationPolicy.needsActivation(
-        frontmostProcessID: workspace.frontmostApplication?.processIdentifier,
-        targetProcessID: target.processIdentifier)
-    else { return (nil, nil) }
-
-    let start = voxNowMilliseconds()
-    target.activate()
-    let deadline = start + ActivationPolicy.timeoutMilliseconds
-    var becameFrontmost = false
-    while voxNowMilliseconds() < deadline {
-      try? await Task.sleep(
-        for: .milliseconds(Int(ActivationPolicy.pollIntervalMilliseconds)))
-      if workspace.frontmostApplication?.processIdentifier == target.processIdentifier {
-        becameFrontmost = true
-        break
-      }
-    }
-    let outcome = ActivationPolicy.outcome(
-      becameFrontmost: becameFrontmost, elapsedMilliseconds: voxNowMilliseconds() - start)
-    voxLog("target_activate ms=\(outcome.milliseconds ?? 0) error=\(outcome.error ?? "-")")
-    return outcome
   }
 }
 
@@ -685,16 +515,13 @@ extension VoxController {
       guard proceed(recording) else { close(); return }
       let raw = recording.rawCommitted + recording.rawTentative
       guard case .insert(let text) = outcome else {
-        recording.metrics?.error = "empty_text"
-        flushMetrics(recording)
-        appendHistory(
-          recording,
-          rawText: raw, insertedText: nil, inserted: false, error: "empty_text")
+        insertion.recordFailure(recording, rawText: raw, error: "empty_text")
         hud.model.notice = "入力デバイスが変わったため、録音を終了しました"
         closeAfter(milliseconds: 2500)
         return
       }
-      await insertVisibleTranscript(recording, text: text, rawText: raw)
+      await insertion.insertVisibleTranscript(recording, text: text, rawText: raw)
+      close()
     }
   }
 }

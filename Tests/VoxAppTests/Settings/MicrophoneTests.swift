@@ -136,25 +136,25 @@ struct MicrophoneTests {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
     let model = SettingsModel(store: store, defaults: .standard)
-    #expect(model.microphoneInput == .automatic)
-    model.microphoneInput = .device("synthetic-uid")
+    #expect(model.draft.microphoneInput == .automatic)
+    model.draft.microphoneInput = .device("synthetic-uid")
     model.refreshMicrophones()
-    #expect(model.microphoneInput == .device("synthetic-uid"))
+    #expect(model.draft.microphoneInput == .device("synthetic-uid"))
     #expect(try store.load().microphoneInput == .automatic)
     #expect(model.save())
     #expect(try store.load().microphoneInput == .device("synthetic-uid"))
     model.resetDraft()
-    #expect(model.microphoneInput == .automatic)
+    #expect(model.draft.microphoneInput == .automatic)
     model.reload()
-    #expect(model.microphoneInput == .device("synthetic-uid"))
-    model.microphoneInput = .systemDefault
+    #expect(model.draft.microphoneInput == .device("synthetic-uid"))
+    model.draft.microphoneInput = .systemDefault
     #expect(model.save())
     let controller = SettingsController(store: store, defaults: .standard, configuration: .standard)
-    #expect(controller.microphoneInput == .systemDefault)
+    #expect(controller.snapshot.microphoneInput == .systemDefault)
     model.resetDraft()
     #expect(model.save())
     controller.reload()
-    #expect(controller.microphoneInput == .automatic)
+    #expect(controller.snapshot.microphoneInput == .automatic)
   }
 
   @MainActor
@@ -164,7 +164,7 @@ struct MicrophoneTests {
       .appendingPathComponent("vox-microphone-model-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-    try store.save(HotkeySettings(toggleKey: "opt+space", holdKey: "ctrl+j"))
+    try store.save(AppSettings(toggleKey: "opt+space", holdKey: "ctrl+j"))
     let before = try store.contents()
 
     var supplied: MicrophoneSnapshot = .available(

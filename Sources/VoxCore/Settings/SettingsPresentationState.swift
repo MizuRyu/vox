@@ -1,8 +1,6 @@
 /// Window presentation decisions kept independent of AppKit and audio resources.
 public struct SettingsPresentationState: Sendable {
-  public enum Phase: Sendable { case idle, starting, recording, finishing }
-  public enum FocusDestination: Sendable { case none, hud }
-  private var phase = Phase.idle
+  private var phase = SessionPhase.idle
   private var pendingShow = false
 
   public init() {}
@@ -15,15 +13,14 @@ public struct SettingsPresentationState: Sendable {
     return true
   }
 
-  public mutating func transition(to phase: Phase) -> Bool {
+  public mutating func transition(to phase: SessionPhase) -> Bool {
     self.phase = phase
     guard phase == .idle, pendingShow else { return false }
     pendingShow = false
     return true
   }
 
-  public func focusAfterClosing(textEntryEnabled: Bool) -> FocusDestination {
-    guard phase == .starting || phase == .recording else { return .none }
-    return textEntryEnabled ? .hud : .none
+  public func shouldFocusHudAfterClosing(textEntryEnabled: Bool) -> Bool {
+    textEntryEnabled && (phase == .starting || phase == .recording)
   }
 }

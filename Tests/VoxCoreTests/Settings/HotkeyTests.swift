@@ -16,7 +16,7 @@ struct HotkeyTests {
     ]
     for (engine, key, identifier) in choices {
       let json = Data(#"{"schema_version":1,"speech_engine":"\#(key)"}"#.utf8)
-      let settings = try JSONDecoder().decode(HotkeySettings.self, from: json)
+      let settings = try JSONDecoder().decode(AppSettings.self, from: json)
       #expect(settings.speechEngine == engine)
       let encoded = try JSONEncoder().encode(settings)
       let fields = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -45,26 +45,26 @@ struct HotkeyTests {
   @Test("settings reject plain typing and duplicate hotkeys")
   func settingsRejectPlainTypingAndDuplicateHotkeys() {
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(toggleKey: "k").resolved(defaults: .standard)
+      _ = try AppSettings(toggleKey: "k").resolved(defaults: .standard)
     }
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(toggleKey: "ctrl+return", holdKey: "control+enter").resolved(
+      _ = try AppSettings(toggleKey: "ctrl+return", holdKey: "control+enter").resolved(
         defaults: .standard)
     }
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(toggleKey: "esc").resolved(defaults: .standard)
+      _ = try AppSettings(toggleKey: "esc").resolved(defaults: .standard)
     }
   }
 
   @Test("function key can be used without a modifier")
   func functionKeyCanBeUsedWithoutAModifier() throws {
-    let config = try HotkeySettings(toggleKey: "f8").resolved(defaults: .standard)
+    let config = try AppSettings(toggleKey: "f8").resolved(defaults: .standard)
     #expect(config.toggle.keyCode == 100, "function key rejected")
   }
 
   @Test("missing preferences fall back to the standard shortcuts")
   func missingPreferencesFallBackToTheStandardShortcuts() throws {
-    let saved = HotkeySettings()
+    let saved = AppSettings()
     #expect(!saved.autoEnterEnabled, "auto Enter default changed")
     #expect(!saved.autoEnterUnverified, "unverified auto Enter default changed")
     #expect(!saved.voiceProcessingEnabled, "voice processing default changed")
@@ -76,11 +76,11 @@ struct HotkeyTests {
   @Test("voice processing decodes missing as off and rejects non-boolean values")
   func voiceProcessingDecodesMissingAsOff() throws {
     let legacy = try JSONDecoder().decode(
-      HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
+      AppSettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(!legacy.voiceProcessingEnabled, "legacy settings enabled voice processing")
     #expect(throws: (any Error).self) {
       _ = try JSONDecoder().decode(
-        HotkeySettings.self,
+        AppSettings.self,
         from: Data("{\"schema_version\":1,\"voice_processing_enabled\":\"true\"}".utf8))
     }
   }
@@ -88,9 +88,9 @@ struct HotkeyTests {
   @Test("voice processing enabled and disabled round trip")
   func voiceProcessingRoundTrips() throws {
     for enabled in [false, true] {
-      let settings = HotkeySettings(voiceProcessingEnabled: enabled)
+      let settings = AppSettings(voiceProcessingEnabled: enabled)
       let decoded = try JSONDecoder().decode(
-        HotkeySettings.self, from: JSONEncoder().encode(settings))
+        AppSettings.self, from: JSONEncoder().encode(settings))
       #expect(decoded.voiceProcessingEnabled == enabled, "voice processing choice changed")
     }
   }
@@ -98,11 +98,11 @@ struct HotkeyTests {
   @Test("auto Enter decodes missing as off and rejects non-boolean values")
   func autoEnterDecodesMissingAsOff() throws {
     let legacy = try JSONDecoder().decode(
-      HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
+      AppSettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(!legacy.autoEnterEnabled, "legacy settings enabled auto Enter")
     #expect(throws: (any Error).self) {
       _ = try JSONDecoder().decode(
-        HotkeySettings.self,
+        AppSettings.self,
         from: Data("{\"schema_version\":1,\"auto_enter_enabled\":\"true\"}".utf8))
     }
   }
@@ -110,7 +110,7 @@ struct HotkeyTests {
   @Test("legacy auto Enter enabled sends nothing it cannot verify")
   func legacyAutoEnterKeepsVerifiedBehaviour() throws {
     let legacy = try JSONDecoder().decode(
-      HotkeySettings.self,
+      AppSettings.self,
       from: Data("{\"schema_version\":1,\"auto_enter_enabled\":true}".utf8))
     #expect(legacy.autoEnterEnabled, "legacy auto Enter setting was lost")
     #expect(!legacy.autoEnterUnverified, "legacy settings sent Enter it could not verify")
@@ -119,7 +119,7 @@ struct HotkeyTests {
   @Test("the legacy auto Enter mode is read once and never written back")
   func legacyAutoEnterModeMigrates() throws {
     let migrated = try JSONDecoder().decode(
-      HotkeySettings.self,
+      AppSettings.self,
       from: Data(
         "{\"schema_version\":1,\"auto_enter_enabled\":true,\"auto_enter_mode\":\"after_paste\"}"
           .utf8))
@@ -132,54 +132,54 @@ struct HotkeyTests {
       "{\"schema_version\":1,\"auto_enter_mode\":\"unknown\"}",
       "{\"schema_version\":1,\"auto_enter_mode\":true}"
     ] {
-      let decoded = try JSONDecoder().decode(HotkeySettings.self, from: Data(json.utf8))
+      let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
       #expect(!decoded.autoEnterUnverified, "\(json) enabled the unverified setting")
     }
   }
 
   @Test("recording save defaults to off and round trips")
   func recordingSaveRoundTrips() throws {
-    #expect(!HotkeySettings().recordingSaveEnabled, "recording save default changed")
-    let old = try JSONDecoder().decode(HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
+    #expect(!AppSettings().recordingSaveEnabled, "recording save default changed")
+    let old = try JSONDecoder().decode(AppSettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(!old.recordingSaveEnabled, "a file without the key enabled recording save")
     for enabled in [false, true] {
-      var settings = HotkeySettings()
+      var settings = AppSettings()
       settings.recordingSaveEnabled = enabled
       let decoded = try JSONDecoder().decode(
-        HotkeySettings.self, from: try JSONEncoder().encode(settings))
+        AppSettings.self, from: try JSONEncoder().encode(settings))
       #expect(decoded.recordingSaveEnabled == enabled, "recording save \(enabled) was lost")
     }
   }
 
   @Test("keeping the text on the clipboard defaults to on, also for older files, and round trips")
   func keepTextOnClipboardRoundTrips() throws {
-    #expect(HotkeySettings().keepTextOnClipboard, "keep-on-clipboard default changed")
-    let old = try JSONDecoder().decode(HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
+    #expect(AppSettings().keepTextOnClipboard, "keep-on-clipboard default changed")
+    let old = try JSONDecoder().decode(AppSettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(old.keepTextOnClipboard, "a file without the key turned keep-on-clipboard off")
     for enabled in [false, true] {
-      var settings = HotkeySettings()
+      var settings = AppSettings()
       settings.keepTextOnClipboard = enabled
       let decoded = try JSONDecoder().decode(
-        HotkeySettings.self, from: try JSONEncoder().encode(settings))
+        AppSettings.self, from: try JSONEncoder().encode(settings))
       #expect(decoded.keepTextOnClipboard == enabled, "keep-on-clipboard \(enabled) was lost")
     }
   }
 
   @Test("external control defaults to off, round trips, and rejects non-bool values")
   func externalControlRoundTrips() throws {
-    #expect(!HotkeySettings().externalControlEnabled, "external control default changed")
-    let old = try JSONDecoder().decode(HotkeySettings.self, from: Data("{\"schema_version\":1}".utf8))
+    #expect(!AppSettings().externalControlEnabled, "external control default changed")
+    let old = try JSONDecoder().decode(AppSettings.self, from: Data("{\"schema_version\":1}".utf8))
     #expect(!old.externalControlEnabled, "a file without the key enabled external control")
     for enabled in [false, true] {
-      var settings = HotkeySettings()
+      var settings = AppSettings()
       settings.externalControlEnabled = enabled
       let decoded = try JSONDecoder().decode(
-        HotkeySettings.self, from: try JSONEncoder().encode(settings))
+        AppSettings.self, from: try JSONEncoder().encode(settings))
       #expect(decoded.externalControlEnabled == enabled, "external control \(enabled) was lost")
     }
     #expect(throws: DecodingError.self) {
       _ = try JSONDecoder().decode(
-        HotkeySettings.self,
+        AppSettings.self,
         from: Data("{\"schema_version\":1,\"external_control_enabled\":\"true\"}".utf8))
     }
   }
@@ -187,7 +187,7 @@ struct HotkeyTests {
   @Test("旧設定のpalette_keyは録音キーと重複しても無視し、保存し直すと消える")
   func ignoresLegacyPaletteKey() throws {
     let json = #"{"schema_version":1,"toggle_key":"ctrl+p","palette_key":"ctrl+p","speech_engine":"apple"}"#
-    let settings = try JSONDecoder().decode(HotkeySettings.self, from: Data(json.utf8))
+    let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
     #expect(try settings.resolved(defaults: .standard).toggle.spec == "ctrl+p")
     #expect(settings.speechEngine == .apple)
     let saved = try JSONEncoder().encode(settings)
@@ -199,24 +199,24 @@ struct HotkeyTests {
   func schemaVersionRemainsRequired() {
     for json in ["{}", "{\"schema_version\":null}"] {
       #expect(throws: (any Error).self, "\(json) を受理した") {
-        _ = try JSONDecoder().decode(HotkeySettings.self, from: Data(json.utf8))
+        _ = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
       }
     }
   }
 
   @Test("saved preferences win over the standard defaults")
   func savedPreferencesWinOverTheDefaults() throws {
-    let config = try HotkeySettings(toggleKey: "opt+space").resolved(defaults: .standard)
+    let config = try AppSettings(toggleKey: "opt+space").resolved(defaults: .standard)
     #expect(config.toggle.spec == "opt+space", "saved ignored")
   }
 
   @Test("explicit overrides win without mutating saved settings")
   func explicitOverridesWinWithoutMutatingSavedSettings() throws {
-    let saved = HotkeySettings(
+    let saved = AppSettings(
       toggleKey: "opt+space",
       autoEnterEnabled: true)
     let config = try saved.resolved(
-      defaults: .standard, overrides: HotkeyOverrides(toggle: "ctrl+l"))
+      defaults: .standard, toggleOverride: "ctrl+l")
     #expect(config.toggle.spec == "ctrl+l", "precedence")
     #expect(saved.toggleKey == "opt+space", "override persisted")
   }
@@ -224,18 +224,18 @@ struct HotkeyTests {
   @Test("effective conflict with explicit override is rejected")
   func effectiveConflictWithOverrideIsRejected() {
     #expect(throws: (any Error).self) {
-      _ = try HotkeySettings(holdKey: "ctrl+j").resolved(
-        defaults: .standard, overrides: HotkeyOverrides(toggle: "ctrl+j"))
+      _ = try AppSettings(holdKey: "ctrl+j").resolved(
+        defaults: .standard, toggleOverride: "ctrl+j")
     }
   }
 
   @Test("explicit override is held to the same rule as the saved settings")
   func explicitOverrideIsValidatedLikeSavedSettings() {
-    for overrides in [HotkeyOverrides(toggle: "a"), HotkeyOverrides(toggle: "shift+a")] {
+    for toggleOverride in ["a", "shift+a"] {
       do {
-        let config = try HotkeySettings().resolved(defaults: .standard, overrides: overrides)
+        let config = try AppSettings().resolved(defaults: .standard, toggleOverride: toggleOverride)
         Issue.record("plain typing accepted from the command line: \(config.toggle.spec)")
-      } catch HotkeySettingsError.modifierRequired {
+      } catch AppSettingsError.modifierRequired {
       } catch {
         Issue.record("rejected for another reason: \(error)")
       }
@@ -246,7 +246,7 @@ struct HotkeyTests {
   func changesWaitUntilRecordingEnds() throws {
     var runtime = HotkeyRuntime(configuration: .standard)
     runtime.beginSession()
-    runtime.update(try HotkeySettings(toggleKey: "opt+space").resolved(defaults: .standard))
+    runtime.update(try AppSettings(toggleKey: "opt+space").resolved(defaults: .standard))
     #expect(
       runtime.active.toggle.spec == "cmd+shift+space" && runtime.hasPendingChange,
       "recording key changed")
@@ -259,7 +259,7 @@ struct HotkeyTests {
   func latestPendingChoiceWins() throws {
     var runtime = HotkeyRuntime(configuration: .standard)
     runtime.beginSession()
-    runtime.update(try HotkeySettings(toggleKey: "opt+space").resolved(defaults: .standard))
+    runtime.update(try AppSettings(toggleKey: "opt+space").resolved(defaults: .standard))
     runtime.update(.standard)
     #expect(!runtime.hasPendingChange, "stale pending change")
     runtime.endSession()

@@ -20,7 +20,7 @@ struct SettingsViewTests {
       "vox-settings-view-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let store = SettingsStore(url: root.appendingPathComponent("settings.json"))
-    try store.save(HotkeySettings(microphoneInput: microphoneInput))
+    try store.save(AppSettings(microphoneInput: microphoneInput))
 
     // 検査は 1 プロセスで走るので、他の検査が作った既存ウィンドウは許容し、新規生成だけを見る。
     let existingWindows = Set(application.windows.map(ObjectIdentifier.init))

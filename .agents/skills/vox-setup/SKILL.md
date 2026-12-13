@@ -64,7 +64,7 @@ macOS が再起動を求めたら Vox を終了して開き直す。ソースか
 
 履歴の `edited` は削除・置換を含む HUD の手編集を示す。`cleaned_text` は自動後処理後の音声本文で、手編集前の本文を特定できない場合は null。旧履歴にはこの項目がない。辞書候補の集計は `vox-add-dictionary` の `corrections` を使う。
 
-### settings.json フィールド一覧（`Sources/VoxCore/Settings/HotkeySettings.swift`）
+### settings.json フィールド一覧（`Sources/VoxCore/Settings/AppSettings.swift`）
 
 欠けたフィールドは既定値で補う。壊れている場合は原本を残したまま既定値で起動し、設定画面にエラーを出す。
 

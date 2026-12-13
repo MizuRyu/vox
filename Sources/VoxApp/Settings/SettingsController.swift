@@ -11,19 +11,11 @@ public final class SettingsController: NSObject, NSWindowDelegate {
   public var onConfigurationChange: ((HotkeyConfiguration) -> Void)?
   public var onClose: (() -> Void)?
   public var activeConfiguration: HotkeyConfiguration { runtime.active }
-  public private(set) var autoEnterEnabled: Bool
-  public private(set) var autoEnterUnverified: Bool
-  public private(set) var voiceProcessingEnabled: Bool
-  public private(set) var microphoneInput: MicrophoneInput
-  public private(set) var speechEngine: SpeechEngine
-  public private(set) var externalControlEnabled: Bool
-  public private(set) var recordingSaveEnabled: Bool
-  public private(set) var keepTextOnClipboard: Bool
-  public private(set) var rememberHudPosition: Bool
+  public private(set) var snapshot: AppSettings
   public var isKeyWindow: Bool { panel?.isKeyWindow == true }
   private let store: SettingsStore
   private let defaults: HotkeyConfiguration
-  private let overrides: HotkeyOverrides
+  private let toggleOverride: String?
   private var runtime: HotkeyRuntime
   private var presentation = SettingsPresentationState()
   private var panel: NSPanel?
@@ -31,22 +23,13 @@ public final class SettingsController: NSObject, NSWindowDelegate {
 
   public init(
     store: SettingsStore = .standard, defaults: HotkeyConfiguration,
-    overrides: HotkeyOverrides = .init(), configuration: HotkeyConfiguration
+    toggleOverride: String? = nil, configuration: HotkeyConfiguration
   ) {
     self.store = store
     self.defaults = defaults
-    self.overrides = overrides
+    self.toggleOverride = toggleOverride
     runtime = HotkeyRuntime(configuration: configuration)
-    let saved = try? store.load()
-    autoEnterEnabled = saved?.autoEnterEnabled ?? false
-    autoEnterUnverified = saved?.autoEnterUnverified ?? false
-    voiceProcessingEnabled = saved?.voiceProcessingEnabled ?? false
-    microphoneInput = saved?.microphoneInput ?? .automatic
-    speechEngine = saved?.speechEngine ?? .haas
-    externalControlEnabled = saved?.externalControlEnabled ?? false
-    recordingSaveEnabled = saved?.recordingSaveEnabled ?? false
-    keepTextOnClipboard = saved?.keepTextOnClipboard ?? true
-    rememberHudPosition = saved?.rememberHudPosition ?? true
+    snapshot = (try? store.load()) ?? AppSettings()
     super.init()
   }
 
@@ -71,17 +54,9 @@ public final class SettingsController: NSObject, NSWindowDelegate {
   public func reload() {
     do {
       let saved = try store.load()
-      let next = try saved.resolved(defaults: defaults, overrides: overrides)
+      let next = try saved.resolved(defaults: defaults, toggleOverride: toggleOverride)
       runtime.update(next)
-      autoEnterEnabled = saved.autoEnterEnabled
-      autoEnterUnverified = saved.autoEnterUnverified
-      voiceProcessingEnabled = saved.voiceProcessingEnabled
-      microphoneInput = saved.microphoneInput
-      speechEngine = saved.speechEngine
-      externalControlEnabled = saved.externalControlEnabled
-      recordingSaveEnabled = saved.recordingSaveEnabled
-      keepTextOnClipboard = saved.keepTextOnClipboard
-      rememberHudPosition = saved.rememberHudPosition
+      snapshot = saved
       onConfigurationChange?(runtime.active)
     } catch {
       // Keep a working finish key if a preferences file is malformed or temporarily unavailable.
@@ -96,15 +71,14 @@ public final class SettingsController: NSObject, NSWindowDelegate {
     onConfigurationChange?(runtime.active)
   }
 
-  public func transition(to phase: SettingsPresentationState.Phase) {
+  public func transition(to phase: SessionPhase) {
     let showPending = presentation.transition(to: phase)
     if phase == .finishing { hide() }
     if showPending { show() }
   }
 
-  public func focusAfterClosing(textEntryEnabled: Bool)
-    -> SettingsPresentationState.FocusDestination {
-    presentation.focusAfterClosing(textEntryEnabled: textEntryEnabled)
+  public func shouldFocusHudAfterClosing(textEntryEnabled: Bool) -> Bool {
+    presentation.shouldFocusHudAfterClosing(textEntryEnabled: textEntryEnabled)
   }
 
   public func show() {
@@ -113,7 +87,7 @@ public final class SettingsController: NSObject, NSWindowDelegate {
     guard presentation.requestShow() else { return }
     if panel == nil {
       let model = SettingsModel(
-        store: store, defaults: defaults, overrides: overrides,
+        store: store, defaults: defaults, toggleOverride: toggleOverride,
         microphoneProvider: MicrophoneDevices.snapshot)
       model.onSaved = { [weak self] in
         self?.reload()

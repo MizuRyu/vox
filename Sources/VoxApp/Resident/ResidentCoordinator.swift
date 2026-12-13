@@ -10,10 +10,8 @@ import VoxCore
 
 @MainActor
 final class ResidentCoordinator: NSObject, NSApplicationDelegate {
-  private let metricsPath: String
-  private let historyPath: String
+  private let options: VoxOptions
   private let settings: SettingsController
-  private let settingsOnly: Bool
   private let isBundled: Bool
   /// stderr のリダイレクトと肥大化の抑止はこのインスタンスが生きている間だけ効く。
   private let log: AppLogRouter?
@@ -37,13 +35,11 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   private var lastSetupPermissions: SetupPermissions?
 
   init(
-    metricsPath: String, historyPath: String, settings: SettingsController, settingsOnly: Bool,
+    options: VoxOptions, settings: SettingsController,
     isBundled: Bool, log: AppLogRouter?, logError: String?
   ) {
-    self.metricsPath = metricsPath
-    self.historyPath = historyPath
+    self.options = options
     self.settings = settings
-    self.settingsOnly = settingsOnly
     self.isBundled = isBundled
     self.log = log
     self.logError = logError
@@ -51,7 +47,7 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     MainActor.assumeIsolated {
-      if settingsOnly {
+      if options.settingsOnly {
         let launcher = SettingsLauncher(controller: settings)
         settingsLauncher = launcher
         launcher.open()
@@ -68,9 +64,9 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
         NSApplication.shared.terminate(nil)
         return
       }
-      let writer = MetricsWriter(path: metricsPath)
-      let historyWriter = HistoryWriter(path: historyPath)
-      let controller = VoxController(metrics: writer, history: historyWriter, settings: settings)
+      let writer = MetricsWriter(path: options.metricsPath ?? defaultMetricsPath(isBundled: isBundled))
+      let historyWriter = HistoryWriter(path: options.historyPath)
+      let controller = VoxController(metrics: writer, history: historyWriter, settings: settings, options: options)
       self.controller = controller
       controller.verifyHotkeysReenable = { [weak self] in
         guard let self else { return false }
@@ -118,9 +114,9 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
     }
     status.onRequestPermissions = { [weak self] in self?.showSetup() }
     status.onQuit = { NSApplication.shared.terminate(nil) }
-    status.diagnosticsEnabled = { VoxConfig.audioDiagnosticsEnabled }
-    status.onSetDiagnosticsEnabled = { enabled in
-      VoxConfig.audioDiagnosticsEnabled = enabled
+    status.diagnosticsEnabled = { [weak controller] in controller?.audioDiagnosticsEnabled == true }
+    status.onSetDiagnosticsEnabled = { [weak controller] enabled in
+      controller?.audioDiagnosticsEnabled = enabled
       voxLog("audio_diagnostics enabled=\(enabled)")
     }
     status.configureLog(url: log?.url, error: logError)
@@ -164,7 +160,7 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
       }
       self.refreshSetupPermissions(retryHotkeys: true)
       print(
-        "vox ready. \(VoxConfig.toggleChord)で開始 / 確定、escで破棄。"
+        "vox ready. \(settings.activeConfiguration.toggle)で開始 / 確定、escで破棄。"
           + "metrics=\(writer.displayPath) history=\(historyWriter.displayPath)")
       fflush(stdout)
     }
@@ -176,7 +172,7 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     guard !isTerminating else { return false }
-    guard !settingsOnly else {
+    guard !options.settingsOnly else {
       settings.show()
       return true
     }
@@ -325,7 +321,7 @@ final class ResidentCoordinator: NSObject, NSApplicationDelegate {
   }
 
   private func refreshSetupPermissions(retryHotkeys: Bool = false) {
-    guard !settingsOnly, !isTerminating, !executableInvalidated else { return }
+    guard !options.settingsOnly, !isTerminating, !executableInvalidated else { return }
     guard integrityMonitor?.isValid ?? true else { return }
     let snapshot = currentSetupPermissions()
     appControlsWindow?.updatePermissions(snapshot)

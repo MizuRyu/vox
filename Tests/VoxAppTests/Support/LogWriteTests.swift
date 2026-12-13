@@ -26,15 +26,14 @@ struct LogWriteTests {
   }
 
   // B-5。リポジトリの位置と選んだファイル名は本文と同じ扱い。
-  @MainActor
-  @Test("パスは --log-text の回だけ診断ログに出る")
-  func pathsAreOnlyLoggedWithTheTextOption() {
-    let logFinalText = VoxConfig.logFinalText
-    defer { VoxConfig.logFinalText = logFinalText }
-
-    VoxConfig.logFinalText = false
-    #expect(voxLoggable(path: "/Users/me/dev/secret") == "-", "既定でパスが出ている")
-    VoxConfig.logFinalText = true
-    #expect(voxLoggable(path: "/Users/me/dev/secret") == "/Users/me/dev/secret", "パスが出ない")
+  @Test("起動引数はその起動だけに適用し、パスは --log-text の回だけ診断ログに出る")
+  func pathsAreOnlyLoggedWithTheTextOption() throws {
+    let options = try #require(parseOptions(["--log-text", "--no-edit-mode", "--no-filler-removal", "--toggle-key", "ctrl+k"]))
+    let defaults = try #require(parseOptions([]))
+    let path = "/Users/me/dev/secret"
+    #expect(voxLoggable(path: path, logFinalText: defaults.logFinalText) == "-")
+    #expect(voxLoggable(path: path, logFinalText: options.logFinalText) == path)
+    #expect(!options.textEntryEnabled && !options.fillerRemovalEnabled && options.toggleOverride == "ctrl+k")
+    #expect(defaults.textEntryEnabled && defaults.fillerRemovalEnabled && defaults.toggleOverride == nil)
   }
 }
