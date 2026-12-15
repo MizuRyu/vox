@@ -120,8 +120,8 @@ struct HudView: View {
 
       HStack(spacing: 14) {
         // ADR-017。画像の失敗はこの行に出す（中段の通知は本文と入れ替わってしまう）。
-        if let attachmentNotice = model.attachmentNotice {
-          Text(attachmentNotice)
+        if let notice = model.inputNotice ?? model.attachmentNotice {
+          Text(notice)
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
         } else {
@@ -313,6 +313,7 @@ final class HudPanel {
     model.preparation = .startingCapture
     model.clearText(initialText: initialText)
     model.notice = nil
+    model.inputNotice = nil
     model.resetAttachments()
     model.level = 0
     model.typedCharacters = 0

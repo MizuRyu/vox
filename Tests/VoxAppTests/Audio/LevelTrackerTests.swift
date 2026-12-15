@@ -2,6 +2,7 @@
 
 import Testing
 @testable import VoxApp
+import VoxCore
 
 @Suite("Audio: 発話レベルの追跡")
 struct LevelTrackerTests {
@@ -32,5 +33,15 @@ struct LevelTrackerTests {
     tracker.accept(rms: 0.1, atMilliseconds: 400)
     tracker.reset()
     #expect(tracker.lastSpeechMilliseconds == nil, "前の録音の発話が残った")
+  }
+
+  @Test("受け取ったレベルで入力の状態を判定し、次の録音へ前の全ゼロを持ち越さない")
+  func inputSignalFollowsLevels() {
+    let tracker = AudioLevelTracker()
+    for time in stride(from: 0.0, through: 2_000, by: 10) { tracker.accept(rms: 0, atMilliseconds: time) }
+    #expect(tracker.inputSignal(atMilliseconds: 2_000, since: 0) == .digitalSilence, "全ゼロのレベルを判定に渡していない")
+    tracker.reset()
+    tracker.accept(rms: 0, atMilliseconds: 5_000)
+    #expect(tracker.inputSignal(atMilliseconds: 5_000, since: 5_000) == .flowing, "前の録音の全ゼロが残った")
   }
 }

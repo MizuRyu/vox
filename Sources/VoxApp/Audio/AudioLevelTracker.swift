@@ -1,4 +1,5 @@
 import Foundation
+import VoxCore
 
 /// 発話開始の検出（`speech_onset_ms`）、無音の判定（ADR-020）と HUD の波形用のレベル。
 /// tap（オーディオスレッド）から書き、MainActor から読むので排他する。
@@ -12,6 +13,7 @@ final class AudioLevelTracker: @unchecked Sendable {
   private var _lastSpeechMilliseconds: Double?
   private var _level = 0.0
   private var _firstBufferMilliseconds: Double?
+  private var signal = InputSignalWatch()
 
   static let floorWindowMilliseconds = 300.0
   static let onsetMultiplier = 4.0
@@ -23,6 +25,10 @@ final class AudioLevelTracker: @unchecked Sendable {
   var level: Double { lock.withLock { _level } }
   /// 最初のバッファを受け取った時刻。マイクが実際に音を渡し始めた時刻として使う（ADR-026）。
   var firstBufferMilliseconds: Double? { lock.withLock { _firstBufferMilliseconds } }
+
+  func inputSignal(atMilliseconds now: Double, since start: Double) -> InputSignal {
+    lock.withLock { signal.state(atMilliseconds: now, since: start) }
+  }
 
   func reset() {
     lock.withLock {
@@ -40,6 +46,7 @@ final class AudioLevelTracker: @unchecked Sendable {
   func accept(rms: Double, atMilliseconds now: Double) {
     lock.withLock {
       _level = rms
+      signal.accept(level: rms, atMilliseconds: now)
       if _firstBufferMilliseconds == nil { _firstBufferMilliseconds = now }
       let start = floorStartMilliseconds ?? now
       floorStartMilliseconds = start

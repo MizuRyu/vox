@@ -434,11 +434,23 @@ final class VoxController {
     levelTask = Task { @MainActor in
       while !Task.isCancelled {
         hud.model.level = lane.levels.level
+        updateInputSignalNotice()
         if applyHandsFreeIfNeeded() { break }
         commitAfterPauseIfNeeded()
         try? await Task.sleep(for: .milliseconds(66))
       }
     }
+  }
+
+  /// 受信機の接続が残ったまま音が届かないときは HUD で知らせる。
+  /// マイクは切り替えない（利用者が選んでいない機器で録音を始めてしまう）。
+  private func updateInputSignalNotice() {
+    guard state == .recording, let recording, let since = recording.listeningSince else { return }
+    let signal = lane.levels.inputSignal(atMilliseconds: voxNowMilliseconds(), since: since)
+    guard signal != recording.inputSignal else { return }
+    recording.inputSignal = signal
+    voxLog("input_signal state=\(signal.logLabel)")
+    hud.model.inputNotice = signal == .flowing ? nil : "マイクから音が届いていません。受信機と送信機の電源を確認してください"
   }
 
   /// ADR-020。発話の後に黙ったら、そこまでを確定する。締めが走っている間は判定しない。
@@ -483,6 +495,7 @@ final class VoxController {
     levelTask?.cancel()
     levelTask = nil
     hud.model.level = 0
+    hud.model.inputNotice = nil
   }
 }
 

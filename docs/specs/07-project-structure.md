@@ -78,7 +78,7 @@ images/                  README の画面例（合成データ）と再生成の
 
 | 目標 | 現在のファイル |
 |---|---|
-| Audio/ | SessionPhase, CaptureInterruption, AudioTransport, MicrophoneInput（MicrophoneDevice / MicrophoneOutput を含む）, HaasAudioWindow, HaasPreviewSchedule, SpeechGate, LastRecording（直前の確定本文・モデルと再認識候補、ReplayAudio の上限判定） |
+| Audio/ | SessionPhase, CaptureInterruption, InputSignalWatch（受信機だけ残る無音の判定）, AudioTransport, MicrophoneInput（MicrophoneDevice / MicrophoneOutput を含む）, HaasAudioWindow, HaasPreviewSchedule, SpeechGate, LastRecording（直前の確定本文・モデルと再認識候補、ReplayAudio の上限判定） |
 | Attachments/ | AttachmentPaste, AttachmentImageKind, AttachmentFileName, AttachmentRetention |
 | Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, ProtectedSpans, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, FilePathFormat, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand, HudPlacement |
 | Injection/ | InjectionSafety, AutoEnter, TerminalAutoEnter, ActivationPolicy |
