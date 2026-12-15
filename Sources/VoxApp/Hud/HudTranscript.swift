@@ -34,8 +34,10 @@ public final class HudModel: ObservableObject {
   /// ADR-017。画像を保存できなかったときの 1 行。キーヒントの行に出す
   /// （`notice` は本文と入れ替わるので、録音中の失敗には使えない）。
   @Published var attachmentNotice: String?
-  /// 録音中にマイクから音が届かないときの 1 行。画像の失敗より優先してキーヒントの行に出す。
+  /// 録音中にマイクから音が届かないときの 1 行。キーヒントの行に出す。
   @Published var inputNotice: String?
+  /// why: 画像の通知は 2.5 秒で消えるので、マイクの警告の後ろに隠すと一度も見えずに消える。両方を並べる。
+  var footerNotices: [String] { [inputNotice, attachmentNotice].compactMap { $0 } }
   /// 波形用。tap の RMS。
   @Published public var level = 0.0
   /// HUD を出すたびに増える。テキストビューのフォーカス取得をやり直す合図。

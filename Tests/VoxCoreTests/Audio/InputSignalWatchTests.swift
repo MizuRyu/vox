@@ -87,8 +87,8 @@ struct InputSignalWatchTests {
     #expect(watch.state(atMilliseconds: 2_000, since: 0) == .digitalSilence)
   }
 
-  @Test("無音の間も受信機の選択は変えない（警告だけで、マイクを切り替えない）")
-  func receiverStaysSelected() throws {
+  @Test("録音開始時の自動選択は、受信機が一覧に残っていれば受信機を選ぶ")
+  func receiverIsSelectedAtStart() throws {
     let builtIn = MicrophoneDevice(id: 1, name: "Synthetic Built-in", transport: .builtIn)
     for transport in [AudioTransport.usb, .bluetooth] {
       let receiver = MicrophoneDevice(id: 4, name: "Synthetic Receiver", transport: transport)

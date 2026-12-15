@@ -218,4 +218,16 @@ struct AttachmentPasteTests {
     model.resetAttachments()
     #expect(model.attachmentNotice == nil, "通知が消えていない")
   }
+
+  @Test("マイクの警告中に画像の保存が失敗しても、両方の通知をキーヒントの行に出す")
+  func attachmentNoticeIsVisibleDuringInputWarning() {
+    let model = HudModel()
+    model.inputNotice = "合成のマイク警告"
+    model.showAttachmentNotice(TranscriptImagePaste.unsupportedNotice)
+    #expect(
+      model.footerNotices == ["合成のマイク警告", TranscriptImagePaste.unsupportedNotice],
+      "マイクの警告が画像の通知を隠した")
+    model.inputNotice = nil
+    #expect(model.footerNotices == [TranscriptImagePaste.unsupportedNotice])
+  }
 }

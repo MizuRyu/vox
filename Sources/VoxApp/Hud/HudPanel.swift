@@ -120,10 +120,14 @@ struct HudView: View {
 
       HStack(spacing: 14) {
         // ADR-017。画像の失敗はこの行に出す（中段の通知は本文と入れ替わってしまう）。
-        if let notice = model.inputNotice ?? model.attachmentNotice {
-          Text(notice)
-            .font(.system(size: 10))
-            .foregroundStyle(.secondary)
+        if !model.footerNotices.isEmpty {
+          VStack(alignment: .leading, spacing: 2) {
+            ForEach(model.footerNotices, id: \.self) { notice in
+              Text(notice)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            }
+          }
         } else {
           if model.preparation != nil {
             hint("esc", "中止")
