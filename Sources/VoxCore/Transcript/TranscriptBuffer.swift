@@ -248,14 +248,14 @@ public struct TranscriptBuffer: Equatable, Sendable {
   }
 
   /// 選択範囲を編集可能域に収める。淡色域に跨る選択は、掛かっている側だけを残す。
+  /// 始点と終点は別々に丸める。始点を絵文字の先頭へ寄せても長さを保つと、終点が選んでいない
+  /// 文字へずれるため。終点が絵文字の途中なら後ろへ広げ、選択に絵文字全体を含める。
   public func clampSelection(_ range: NSRange) -> NSRange {
-    let location = clampCaret(max(0, range.location))
+    let start = max(0, range.location)
+    let location = clampCaret(start)
     guard range.length > 0 else { return NSRange(location: location, length: 0) }
-    let end = location + range.length
-    if tentative.isEmpty { return NSRange(location: location, length: min(end, length) - location) }
-    if location <= headEnd {
-      return NSRange(location: location, length: min(end, headEnd) - location)
-    }
-    return NSRange(location: location, length: max(0, min(end, length) - location))
+    let limit = tentative.isEmpty || location > headEnd ? length : headEnd
+    let end = max(location, min(start + range.length, limit))
+    return NSRange(location: location, length: (splitsSurrogatePair(at: end) ? end + 1 : end) - location)
   }
 }

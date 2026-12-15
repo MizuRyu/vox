@@ -63,6 +63,22 @@ struct SurrogateBoundaryTests {
     #expect(buffer.clampSelection(NSRange(location: 2, length: 0)) == NSRange(location: 1, length: 0))
   }
 
+  @Test("選択の始点と終点を別々に寄せ、絵文字の途中に端を残さない")
+  func selectionEndsSnapIndependently() {
+    let buffer = TranscriptBuffer(head: Self.smile)
+    // 始点は前へ、終点は後ろへ寄せる。長さを保って終点を選んでいない文字へずらさない。
+    #expect(buffer.clampSelection(NSRange(location: 2, length: 2)) == NSRange(location: 1, length: 3))
+    #expect(buffer.clampSelection(NSRange(location: 1, length: 1)) == NSRange(location: 1, length: 2))
+    #expect(buffer.clampSelection(NSRange(location: 0, length: 2)) == NSRange(location: 0, length: 3))
+    for range in [NSRange(location: 2, length: 2), NSRange(location: 1, length: 1)] {
+      #expect(buffer.canEdit(range: buffer.clampSelection(range)), "寄せた選択が編集できない: \(range)")
+    }
+    // 淡色の前後の区画を越えない。
+    let dim = TranscriptBuffer(head: Self.smile, tentative: "淡", tail: Self.smile)
+    #expect(dim.clampSelection(NSRange(location: 2, length: 3)) == NSRange(location: 1, length: 3))
+    #expect(dim.clampSelection(NSRange(location: 6, length: 1)) == NSRange(location: 6, length: 2))
+  }
+
   @Test("絵文字の途中を指す位置へ音声を入れても割らない")
   func speechInsertInsidePair() {
     // HUD は caret を挿入位置に渡す。ずれた回の caret が途中を指していた場合。
@@ -77,7 +93,7 @@ struct SurrogateBoundaryTests {
 
   @Test("結合文字の内部でもスカラーの境目なら従来どおり編集できる")
   func scalarBoundariesInsideClustersStayEditable() {
-    // 👍🏽 は 👍（2 単位）+ 肌色修飾（2 単位）。4 は修飾の前で、スカラーの境目。
+    // 👍🏽 は 👍（2 単位）+ 肌色修飾（2 単位）。2 は修飾の前で、スカラーの境目。
     var skin = TranscriptBuffer(head: "👍🏽")
     #expect(skin.replace(range: NSRange(location: 2, length: 2), with: "") == true)
     #expect(skin.text == "👍")
