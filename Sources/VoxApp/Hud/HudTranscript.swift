@@ -352,6 +352,12 @@ public struct TranscriptEditor: NSViewRepresentable {
         return
       }
 
+      // 差分は表示が buffer と一致している前提の範囲。ずれていれば当てずに本文から描き直す。
+      guard buffer.text.utf16.elementsEqual(textView.string.utf16) else {
+        buffer = desired
+        redraw(textView)
+        return
+      }
       let change = TranscriptCaret.replacement(current: buffer.text, desired: desired.text)
       guard change != nil || buffer.headEnd != desired.headEnd || buffer.tentativeEnd != desired.tentativeEnd else { return }
       let previous = buffer
@@ -446,19 +452,15 @@ public struct TranscriptEditor: NSViewRepresentable {
         model.typedCharacters += edit.text.count
         model.hadInput = true
         keepsBuffer = true
-      } else if let recovered = editableParts(of: textView.string) {
+      } else {
         // 変換の確定・取り消し（T15）、および shouldChangeTextIn を通らない経路（想定外）。
-        // marked text が無くなった時点の実文字列から編集可能域（head / tail）を読み直す。
-        switch applyComposition(textView.string) {
-        case .applied:
+        // 変換開始時の範囲で本文に当てて表示を再現できたときだけ受け入れる。範囲を確定できない、
+        // または絵文字を割るときは、表示から本文を推し量らずに本文を正として描き直す。
+        // 推し量ると、表示に無い文字と音声の取り消し履歴を失う。
+        if applyComposition(textView.string) {
           buffer.setCaret(textView.selectedRange().location)
-        case .rejected:
-          // 確定の置換が絵文字を割る。拒否した置換の結果である表示から本文を作り直すと、
-          // 表示に無い文字と音声の取り消し履歴を失うので、本文を正として描き直す。
+        } else {
           keepsBuffer = true
-        case .unrestorable:
-          buffer = TranscriptBuffer(head: recovered.head, tentative: buffer.tentative, tail: recovered.tail)
-          buffer.setCaret(textView.selectedRange().location)
         }
         // 変換確定で増えた分だけを typed_chars に数える（取り消しなら 0）。
         if wasComposing {
@@ -520,28 +522,20 @@ public struct TranscriptEditor: NSViewRepresentable {
       }
     }
 
-    private enum CompositionResult {
-      case applied
-      /// 置換範囲は分かるが、本文の編集として許されない（絵文字の途中など）。
-      case rejected
-      /// 変換開始時の範囲から確定後の表示を再現できない。
-      case unrestorable
-    }
-
     // 同じ文字が並ぶと、差分だけでは手入力と音声の区別がつかない。変換開始時の範囲を使う。
-    private func applyComposition(_ string: String) -> CompositionResult {
+    private func applyComposition(_ string: String) -> Bool {
       guard let range = compositionRange else {
         // marked text が一度も入らなかった（変換の開始を拒否した）なら、本文はそのままで正しい。
-        return string.utf16.elementsEqual(buffer.text.utf16) ? .applied : .unrestorable
+        return string.utf16.elementsEqual(buffer.text.utf16)
       }
       let length = string.utf16.count - buffer.length + range.length
-      guard length >= 0, range.location + length <= string.utf16.count else { return .unrestorable }
+      guard length >= 0, range.location + length <= string.utf16.count else { return false }
       let replacement = (string as NSString).substring(with: NSRange(location: range.location, length: length))
       var updated = buffer
-      guard updated.replace(range: range, with: replacement) else { return .rejected }
-      guard updated.text.utf16.elementsEqual(string.utf16) else { return .unrestorable }
+      guard updated.replace(range: range, with: replacement),
+        updated.text.utf16.elementsEqual(string.utf16) else { return false }
       buffer = updated
-      return .applied
+      return true
     }
 
     /// T21。編集を拒否した回を stderr に残す（`Vox` の `voxLog` と同じ行形式）。
@@ -571,25 +565,6 @@ public struct TranscriptEditor: NSViewRepresentable {
       isAdjustingSelection = false
       buffer.setCaret(range.location)
       textView.typingAttributes = TranscriptEditor.committedAttributes
-    }
-
-    /// 実文字列から編集可能域を読み直す（T21）。淡色は 3 区画の真ん中なので、
-    /// 淡色を含む「変わっていない側」の一致で境目を決める。
-    /// - `tail` 側を打っていた: 先頭が `head + 淡色` のままで、残りが新しい `tail`
-    /// - `head` 側を打っていた: 末尾が `淡色 + tail` のままで、その前が新しい `head`
-    /// どちらとも読めないとき（淡色が壊れている）は nil を返してビューに触らない。
-    private func editableParts(of string: String) -> (head: String, tail: String)? {
-      let prefix = buffer.head + buffer.tentative
-      let suffix = buffer.tentative + buffer.tail
-      let fromTail: (head: String, tail: String)? =
-        string.hasPrefix(prefix) ? (buffer.head, String(string.dropFirst(prefix.count))) : nil
-      let fromHead: (head: String, tail: String)? =
-        string.hasSuffix(suffix) && string.count >= suffix.count
-        ? (String(string.dropLast(suffix.count)), buffer.tail) : nil
-      if buffer.caret >= buffer.tentativeEnd {
-        return fromTail ?? fromHead
-      }
-      return fromHead ?? fromTail
     }
 
     private func rendered(_ buffer: TranscriptBuffer) -> NSAttributedString {

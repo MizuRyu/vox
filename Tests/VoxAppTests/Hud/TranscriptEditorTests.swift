@@ -262,6 +262,77 @@ struct TranscriptEditorTests {
     #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 4), "音声の取り消し履歴を失った")
   }
 
+  @Test("表示がずれた状態の確定を拒否しても、保留した音声の確定は本文から描き直して反映する")
+  func rejectedCommitWithDeferredSpeechRedrawsFromTranscript() throws {
+    let (model, coordinator, textView, storage) = try editor()
+    model.commitFinal("a🙂bc")
+    model.applyTentative("候")
+    coordinator.sync(textView)
+    storage.replaceCharacters(in: NSRange(location: 3, length: 2), with: "")
+    // 表示 `a🙂候` の先頭で変換を始めると、本文上の置換範囲は (0,2) と推定され 🙂 を割る。
+    textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    coordinator.sync(textView)
+    model.commitFinal("声")
+    #expect(model.hasDeferredUpdates, "変換中の音声確定が保留されていない")
+    // 保留した確定が、ずれた表示に本文の差分を当てると範囲外で例外になる。
+    textView.insertText("下", replacementRange: textView.markedRange())
+    coordinator.finishEditing(textView)
+    #expect(model.transcript.text == "a🙂bc声" && textView.string == "a🙂bc声")
+  }
+
+  @Test("確定後の表示を本文の区画に読み分けられなくても、本文を正として描き直す")
+  func commitUnreadableAsSectionsRedrawsFromTranscript() throws {
+    let (model, coordinator, textView, storage) = try editor()
+    model.commitFinal("a🙂")
+    model.applyTentative("候")
+    model.tail = "b"
+    coordinator.sync(textView)
+    storage.replaceCharacters(in: NSRange(location: 4, length: 1), with: "")
+    // 表示 `a下🙂候` は `head + 淡色` でも `淡色 + tail` でも読めない。
+    textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 1, length: 0))
+    coordinator.sync(textView)
+    textView.insertText("下", replacementRange: textView.markedRange())
+    #expect(textView.string == "a🙂候b", "確定直後に本文から描き直していない: \(textView.string)")
+    coordinator.finishEditing(textView)
+    #expect(model.transcript.text == "a🙂候b" && textView.string == "a🙂候b")
+  }
+
+  @Test("変換開始時の範囲で確定後の表示を再現できないときは、表示から本文を作り直さない")
+  func unrestorableCommitKeepsTranscript() throws {
+    let (model, coordinator, textView, storage) = try editor()
+    model.commitFinal("abc")
+    coordinator.sync(textView)
+    storage.replaceCharacters(in: NSRange(location: 2, length: 1), with: "")
+    // 表示 `ab` の先頭で変換すると置換範囲は (0,1) と推定され、確定後の表示 `下ab` を再現できない。
+    textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 0, length: 0))
+    coordinator.sync(textView)
+    textView.insertText("下", replacementRange: textView.markedRange())
+    coordinator.finishEditing(textView)
+    #expect(model.transcript.text == "abc" && textView.string == "abc", "表示から本文を作り直した")
+    #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 3), "音声の取り消し履歴を失った")
+  }
+
+  @Test("既存の不具合：表示の濁点が分解されていると、絵文字全体の IME 置換を取りこぼす")
+  func decomposedVoicedMarkMisestimatesCompositionRange() throws {
+    let (model, coordinator, textView, storage) = try editor()
+    model.commitFinal("a🙂が")
+    coordinator.sync(textView)
+    storage.replaceCharacters(in: NSRange(location: 3, length: 1), with: "か\u{3099}")
+    // 表示 `a🙂か゛` で 🙂 (1,2) を「下」に置換する。UTF-16 長の差 1 を範囲から引き (1,1) と推定する。
+    textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 1, length: 2))
+    coordinator.sync(textView)
+    textView.insertText("下", replacementRange: textView.markedRange())
+    coordinator.finishEditing(textView)
+    #expect(model.transcript.text == textView.string)
+    withKnownIssue("表示と本文の正規化の違いを範囲の推定が考慮しない（origin/main から）") {
+      #expect(model.transcript.text == "a下が")
+    }
+  }
+
   @Test("確定は打った文字を 1 文字も動かさない")
   func commitKeepsTheTypedText() throws {
     let (model, coordinator, textView, storage) = try editor()
