@@ -1,6 +1,8 @@
 // 押している間だけ録音するキーから確定・Enter までを通しで数える。
 // 合成した CGEvent を本物の HotkeyMonitor に渡し（OS には送らない）、出来事を VoxController と同じ
-// RecordingKeyRoute で振り分け、確定ごとに模擬入力先へ AutoEnterGate を走らせる。マイクと HUD は使わない。
+// RecordingKeyRoute で振り分ける。確定は InsertionCoordinator と Injector と同じ順に、本番の判定
+// （ActivationPolicy → InjectionOrchestrator → AutoEnterGate）を模擬デスクトップの上で走らせる。
+// 前面化・AX・キー送出だけを模擬に置き換え、マイクと HUD は使わない。
 
 import AppKit
 import CoreGraphics
@@ -11,6 +13,9 @@ import VoxCore
 
 @MainActor
 private final class SimulatedSession {
+  static let targetApp: Int32 = 100
+  static let otherApp: Int32 = 200
+
   var phase = SessionPhase.idle
   var finishesOnRelease = false
   var listeningSince: Double?
@@ -19,26 +24,38 @@ private final class SimulatedSession {
   var startDelay = Duration.zero
   /// 利用者が物理的に押している修飾キー。
   var heldFlags = CGEventFlags()
-  /// 模擬入力先でフォーカスしている要素。入力先が変わると値が変わる。
-  var focus: UInt64 = 1
+  /// 模擬デスクトップ。前面のアプリと、アプリごとにフォーカスしている要素。
+  var frontmost = targetApp
+  var focus: [Int32: UInt64] = [targetApp: 1, otherApp: 7]
+  /// 前面に戻す要求に応じるか（応じなければ R16 の前面化が期限切れになる）。
+  var activatable = true
   /// 届いた出来事の数。実機では解放が押下の数十ms後に来るので、押下が届いてから解放を送る。
   private(set) var events = 0
   private(set) var begins = 0
   private(set) var finishes = 0
   private(set) var discards = 0
   private(set) var cancels = 0
+  private(set) var activations = 0
+  private(set) var pastes = 0
   private(set) var enters = 0
+  /// 貼り付け前に止まった理由（前面化の期限切れ・入力先の変化・修飾キーの解放待ち）。
+  private(set) var rejections: [String] = []
   private(set) var results: [AutoEnterResult] = []
   private var captured: InjectionTarget?
   private var task: Task<Void, Never>?
 
-  private static let modifiers: CGEventFlags = [
-    .maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn
-  ]
   private static let before = TextInsertionSnapshot(value: "", selection: NSRange(location: 0, length: 0))
   private static let pasted = TextInsertionSnapshot(value: "合成の本文", selection: NSRange(location: 5, length: 0))
 
-  private var current: InjectionTarget { InjectionTarget(processID: 4_242, focusedElement: .known(focus)) }
+  /// `Injector.currentSafetyTarget` と同じく、貼り付け先が前面でなければ別の入力先とみなす。
+  private var current: InjectionTarget {
+    guard let original = captured, frontmost == original.processID else {
+      return InjectionTarget(processID: -1, focusedElement: .unknown)
+    }
+    return InjectionTarget(processID: frontmost, focusedElement: focus[frontmost].map { .known($0) } ?? .unknown)
+  }
+
+  private func held(_ mask: CGEventFlags) -> Bool { !heldFlags.isDisjoint(with: mask) }
 
   func handle(_ event: HotkeyEvent) {
     events += 1
@@ -65,11 +82,12 @@ private final class SimulatedSession {
     }
   }
 
+  /// R16。貼り付け先は録音を始めた時点の前面アプリと、その入力欄。
   private func begin(finishesOnRelease: Bool) {
     begins += 1
     phase = .starting
     self.finishesOnRelease = finishesOnRelease
-    captured = current
+    captured = InjectionTarget(processID: frontmost, focusedElement: focus[frontmost].map { .known($0) } ?? .unknown)
     task = Task { [startDelay] in
       try? await Task.sleep(for: startDelay)
       guard !Task.isCancelled, phase == .starting else { return }
@@ -83,24 +101,70 @@ private final class SimulatedSession {
     phase = .finishing
     guard let original = captured else { return }
     task = Task {
-      let result = await AutoEnterGate.run(
-        enabled: true, sendWhenUnverified: false,
-        plan: AutoEnterPlan(before: Self.before, insertedText: Self.pasted.value),
-        original: original, pastePostedAt: VoxMonotonicClock.nowSeconds(),
-        probes: AutoEnterProbes(
-          currentTarget: { self.current },
-          modifiersHeld: { !self.heldFlags.isDisjoint(with: Self.modifiers) },
-          isCancelled: { self.autoEnterCancelled }, clipboardOwned: { true },
-          readback: { Self.pasted }, sameWindow: { true },
-          postReturn: {
-            self.enters += 1
-            return true
-          },
-          now: { VoxMonotonicClock.nowSeconds() },
-          wait: { try? await Task.sleep(for: .milliseconds(10)) }))
-      results.append(result)
-      reset()
+      defer { reset() }
+      guard await activateTargetIfNeeded(original) else { return }
+      guard await paste(original) else { return }
+      results.append(await autoEnter(original))
     }
+  }
+
+  /// `InsertionCoordinator.activateTargetIfNeeded` と同じ判定と期限。
+  private func activateTargetIfNeeded(_ original: InjectionTarget) async -> Bool {
+    guard ActivationPolicy.needsActivation(frontmostProcessID: frontmost, targetProcessID: original.processID)
+    else { return true }
+    activations += 1
+    let start = voxNowMilliseconds()
+    if activatable { frontmost = original.processID }
+    var becameFrontmost = false
+    while voxNowMilliseconds() < start + ActivationPolicy.timeoutMilliseconds {
+      try? await Task.sleep(for: .milliseconds(Int(ActivationPolicy.pollIntervalMilliseconds)))
+      if frontmost == original.processID {
+        becameFrontmost = true
+        break
+      }
+    }
+    let outcome = ActivationPolicy.outcome(
+      becameFrontmost: becameFrontmost, elapsedMilliseconds: voxNowMilliseconds() - start)
+    if let error = outcome.error { rejections.append(error) }
+    return outcome.error == nil
+  }
+
+  /// `Injector.insert` の貼り付け前の検査。⌃⇧⌥ の解放を上限まで待ってから入力先を確かめ直す。
+  private func paste(_ original: InjectionTarget) async -> Bool {
+    let result = await InjectionOrchestrator.run(
+      original: original, currentTarget: { current },
+      modifiersHeld: { held(Injector.pasteModifierMask) }, isCancelled: { false },
+      waitForModifierRelease: {
+        let deadline = voxNowMilliseconds() + Injector.modifierReleaseTimeoutMilliseconds
+        while held(Injector.pasteModifierMask), voxNowMilliseconds() < deadline {
+          try? await Task.sleep(for: .milliseconds(5))
+        }
+      },
+      prepareToPost: {}, postEvent: { pastes += 1 })
+    if case .rejected(let reason) = result {
+      rejections.append(reason?.rawValue ?? "cancelled")
+      return false
+    }
+    return true
+  }
+
+  /// `Injector.decideAutoEnter` と同じく、⌘ も含む修飾キーの解放を期限まで待って Enter を判定する。
+  private func autoEnter(_ original: InjectionTarget) async -> AutoEnterResult {
+    await AutoEnterGate.run(
+      enabled: true, sendWhenUnverified: false,
+      plan: AutoEnterPlan(before: Self.before, insertedText: Self.pasted.value),
+      original: original, pastePostedAt: VoxMonotonicClock.nowSeconds(),
+      probes: AutoEnterProbes(
+        currentTarget: { self.current },
+        modifiersHeld: { self.held(Injector.returnModifierMask) },
+        isCancelled: { self.autoEnterCancelled }, clipboardOwned: { true },
+        readback: { Self.pasted }, sameWindow: { true },
+        postReturn: {
+          self.enters += 1
+          return true
+        },
+        now: { VoxMonotonicClock.nowSeconds() },
+        wait: { try? await Task.sleep(for: .milliseconds(20)) }))
   }
 
   private func abandon() {
@@ -128,6 +192,9 @@ struct HoldFinishSequenceTests {
   private static let leftOption: Int64 = 58
   /// 右⌘を押しているときのフラグ（⌘ + NX_DEVICERCMDKEYMASK）。
   private static let rightCommandDown = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+  /// 右⌘に左⇧を足したフラグ（⌘⇧Space を押す途中）。
+  private static let rightCommandShiftDown = CGEventFlags(
+    rawValue: rightCommandDown.rawValue | CGEventFlags.maskShift.rawValue | 0x02)
 
   private let session = SimulatedSession()
   private let monitor = HotkeyMonitor()
@@ -139,6 +206,7 @@ struct HoldFinishSequenceTests {
     monitor.holdOwnsRecording = { session.finishesOnRelease }
     monitor.wantsEscape = { session.phase != .idle }
     monitor.modifierState = { session.heldFlags }
+    monitor.pressedMouseButtons = { 0 }
     monitor.onEvent = { session.handle($0) }
   }
 
@@ -217,45 +285,105 @@ struct HoldFinishSequenceTests {
     monitor.hold = .modifier(.rightCommand)
     await holdRightCommand()
     await until { session.phase == .recording }
-    let chord = CGEventFlags(rawValue: Self.rightCommandDown.rawValue | CGEventFlags.maskShift.rawValue | 0x02)
-    flags(Self.leftShift, chord)
+    flags(Self.leftShift, Self.rightCommandShiftDown)
     tap(Self.space)
     await until { session.finishes == 1 }
-    await wait(200)
-    #expect(session.finishes == 1, "録音キーで確定しなかった")
-    #expect(session.enters == 0, "修飾キーを押したまま Enter を押した")
     flags(Self.leftShift, Self.rightCommandDown)
+    await until { session.pastes == 1 }
+    await wait(200)
+    #expect(session.enters == 0, "右⌘を押したまま Enter を押した")
     releaseAll(Self.rightCommand)
     await settle()
     expectCounts(begins: 1, finishes: 1, enters: 1, "押したまま録音キー→遅れて解放")
     #expect(session.results == [.posted])
   }
 
-  @Test("押したまま録音キーで確定し、Enterの待ち時間を過ぎても離さなければEnterを押さない")
+  @Test("押したまま録音キーで確定し、⇧は離して右⌘だけをEnterの待ち時間より長く押すと、貼り付けてEnterは押さない")
   func releaseTooLate() async {
     monitor.hold = .modifier(.rightCommand)
     await holdRightCommand()
     await until { session.phase == .recording }
-    flags(Self.leftShift, CGEventFlags(rawValue: Self.rightCommandDown.rawValue | CGEventFlags.maskShift.rawValue | 0x02))
+    flags(Self.leftShift, Self.rightCommandShiftDown)
     tap(Self.space)
+    await until { session.finishes == 1 }
+    flags(Self.leftShift, Self.rightCommandDown)
     await wait(1_700)
     releaseAll(Self.rightCommand)
     await settle()
-    expectCounts(begins: 1, finishes: 1, enters: 0, "解放が待ち時間より遅い")
+    expectCounts(begins: 1, finishes: 1, enters: 0, "右⌘の解放が待ち時間より遅い")
+    #expect(session.pastes == 1, "⌘を押したままでも貼り付けは待たない")
     #expect(session.results == [.modifiersHeld])
   }
 
-  @Test("押している間に別のショートカットで入力先が変わると、確定してもEnterを押さない")
-  func targetChangesWhileHolding() async {
+  @Test("⇧を貼り付けの待ち時間より長く押したままだと、貼り付けずEnterも押さない")
+  func shiftHeldBlocksPaste() async {
+    monitor.hold = .modifier(.rightCommand)
+    await holdRightCommand()
+    await until { session.phase == .recording }
+    flags(Self.leftShift, Self.rightCommandShiftDown)
+    tap(Self.space)
+    await until { session.phase == .idle }
+    releaseAll(Self.rightCommand)
+    await settle()
+    expectCounts(begins: 1, finishes: 1, enters: 0, "⇧を押したまま")
+    #expect(session.pastes == 0)
+    #expect(session.rejections == [InjectionRejection.modifiersHeld.rawValue])
+  }
+
+  /// R16 の帰結。長押し中に別のアプリへ移っても、離した時点で録音を始めたアプリを前面に戻し、
+  /// 入力欄が同じなら貼り付けて Enter を押す。止めるべきかは仕様の判断待ち。
+  @Test("押している間に⌘Tabで別のアプリへ移ると、離した時点で元のアプリへ戻して貼り付け、Enterを押す")
+  func commandTabWhileHolding() async {
     monitor.hold = .modifier(.rightCommand)
     await holdRightCommand()
     await until { session.phase == .recording }
     tap(Self.tab)
-    session.focus = 2
+    session.frontmost = SimulatedSession.otherApp
     releaseAll(Self.rightCommand)
     await settle()
-    expectCounts(begins: 1, finishes: 1, enters: 0, "⌘Tabで入力先が変わる")
-    #expect(session.results == [.targetChanged])
+    expectCounts(begins: 1, finishes: 1, enters: 1, "⌘Tabで別のアプリへ移る")
+    #expect(session.activations == 1, "元のアプリを前面に戻していない")
+    #expect(session.frontmost == SimulatedSession.targetApp)
+    #expect(session.results == [.posted])
+  }
+
+  @Test("元のアプリを前面に戻せなければ、貼り付けずEnterも押さない")
+  func activationFailsAfterCommandTab() async {
+    monitor.hold = .modifier(.rightCommand)
+    await holdRightCommand()
+    await until { session.phase == .recording }
+    tap(Self.tab)
+    session.frontmost = SimulatedSession.otherApp
+    session.activatable = false
+    releaseAll(Self.rightCommand)
+    await settle()
+    expectCounts(begins: 1, finishes: 1, enters: 0, "前面化の期限切れ")
+    #expect(session.pastes == 0)
+    #expect(session.rejections == [ActivationPolicy.timeoutError])
+  }
+
+  @Test("同じアプリの中で入力欄が変わると、貼り付けずEnterも押さない")
+  func focusChangesWithinTheTargetApp() async {
+    monitor.hold = .modifier(.rightCommand)
+    await holdRightCommand()
+    await until { session.phase == .recording }
+    session.focus[SimulatedSession.targetApp] = 2
+    releaseAll(Self.rightCommand)
+    await settle()
+    expectCounts(begins: 1, finishes: 1, enters: 0, "入力欄が変わる")
+    #expect(session.pastes == 0)
+    #expect(session.rejections == [InjectionRejection.focusedElementChanged.rawValue])
+  }
+
+  @Test("マウスのボタンを押している間は、修飾キーを押し続けても録音を始めない")
+  func mouseButtonBlocksHold() async {
+    monitor.hold = .modifier(.rightCommand)
+    monitor.pressedMouseButtons = { 1 }
+    flags(Self.rightCommand, Self.rightCommandDown)
+    await wait(Int(HoldGesture.thresholdMilliseconds) + 120)
+    releaseAll(Self.rightCommand)
+    await wait(30)
+    expectCounts(begins: 0, finishes: 0, enters: 0, "ドラッグ中の長押し")
   }
 
   @Test("押したままのEscは破棄で、その後の解放で確定しない")
@@ -339,7 +467,10 @@ struct HoldFinishSequenceTests {
     await until { session.phase == .recording }
     tap(Self.space)
     await until { session.phase == .finishing }
-    #expect(session.phase == .finishing, "修飾キーを押したままの確定が Enter を待っていない")
+    flags(Self.leftShift, [.maskCommand])
+    await until { session.pastes == 1 }
+    #expect(session.phase == .finishing, "⌘を押したままの確定が Enter を待っていない")
+    flags(Self.leftShift, [.maskCommand, .maskShift])
     tap(Self.space)
     await until { session.events == 3 }
     releaseAll(Self.leftShift)

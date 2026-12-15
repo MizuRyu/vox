@@ -433,9 +433,11 @@ final class Injector: NSObject, NSPasteboardTypeOwner, @unchecked Sendable {
     return voxNowMilliseconds() - start
   }
 
+  /// 貼り付けの前に解放を待つ修飾キー。⌘ は押したままでも合成の ⌘V と同じ組み合わせになるので待たない。
+  static let pasteModifierMask: CGEventFlags = [.maskControl, .maskShift, .maskAlternate]
+
   private static func modifiersHeld() -> Bool {
-    let watched: CGEventFlags = [.maskControl, .maskShift, .maskAlternate]
-    return !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: watched)
+    !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: pasteModifierMask)
   }
 
   private static func returnModifiersHeld() -> Bool {
@@ -443,7 +445,7 @@ final class Injector: NSObject, NSPasteboardTypeOwner, @unchecked Sendable {
     return !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: watched)
   }
 
-  private static let returnModifierMask: CGEventFlags = [
+  static let returnModifierMask: CGEventFlags = [
     .maskCommand, .maskControl, .maskShift, .maskAlternate, .maskSecondaryFn
   ]
 

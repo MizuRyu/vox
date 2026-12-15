@@ -87,6 +87,8 @@ final class HotkeyMonitor {
   /// 押下を受けたキー。録音の開始で設定を読み直してキーが変わっても、離したことはこのキーで見る。
   private var pressedHoldKey: HoldKey?
   private var holdGesture = HoldGesture()
+  /// 長押しの開始で見る、押されているマウスボタン。
+  var pressedMouseButtons: () -> Int = { NSEvent.pressedMouseButtons }
   /// 組み合わせの解放で見る、ハードウェアの修飾キーの状態。
   var modifierState: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
   /// 長押しで録音を始めてよいか。待機中だけ true。押下時と閾値の時点の両方で見る。
@@ -472,7 +474,7 @@ final class HotkeyMonitor {
   /// マウスボタンを押している間は修飾キー + ドラッグ（⌥ で複製など）とみなす。
   /// クリックの監視が閾値の判定より遅れて届いた回も、ボタンが押されたままならここで止まる。
   private func canBeginHold() -> Bool {
-    !isSuspended() && wantsHold() && NSEvent.pressedMouseButtons == 0
+    !isSuspended() && wantsHold() && pressedMouseButtons() == 0
   }
 
   private func releaseHold(at: Double) {
