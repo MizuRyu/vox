@@ -87,6 +87,8 @@ final class HotkeyMonitor {
   /// 押下を受けたキー。録音の開始で設定を読み直してキーが変わっても、離したことはこのキーで見る。
   private var pressedHoldKey: HoldKey?
   private var holdGesture = HoldGesture()
+  /// 組み合わせの解放で見る、ハードウェアの修飾キーの状態。
+  var modifierState: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
   /// 長押しで録音を始めてよいか。待機中だけ true。押下時と閾値の時点の両方で見る。
   var wantsHold: () -> Bool = { false }
   /// 進行中の録音が長押しで始めた回か。押したままの Esc をその回の破棄にだけ使う。
@@ -201,7 +203,7 @@ final class HotkeyMonitor {
   }
 
   /// 戻り値 true でイベントを飲む（前面アプリに渡さない）。
-  private func handle(type: CGEventType, event: CGEvent) -> Bool {
+  func handle(type: CGEventType, event: CGEvent) -> Bool {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
       handleTapDisabledSignal(type: type)
       return false
@@ -372,7 +374,7 @@ final class HotkeyMonitor {
     if heldChord.shift { watched.insert(.maskShift) }
     if heldChord.control { watched.insert(.maskControl) }
     if heldChord.option { watched.insert(.maskAlternate) }
-    guard CGEventSource.flagsState(.hidSystemState).isDisjoint(with: watched) else {
+    guard modifierState().isDisjoint(with: watched) else {
       guard retry else { return }
       Task { @MainActor in
         try? await Task.sleep(for: .milliseconds(50))
