@@ -209,6 +209,59 @@ struct TranscriptEditorTests {
     #expect(textView.string == "a🙂b" && model.transcript.text == "a🙂b")
   }
 
+  /// 本文 `a🙂b` に対し、想定外の経路で表示だけが `ab` になった状態を作る。
+  private func divergedEmojiEditor() throws -> (HudModel, TranscriptEditor.Coordinator, NSTextView) {
+    let (model, coordinator, textView, storage) = try editor()
+    model.commitFinal("a🙂b")
+    coordinator.sync(textView)
+    storage.replaceCharacters(in: NSRange(location: 1, length: 2), with: "")
+    return (model, coordinator, textView)
+  }
+
+  @Test("表示がずれた状態で絵文字の途中への手入力を拒否したら、表示を本文から描き直す")
+  func rejectedEditRedrawsDivergedView() throws {
+    let (model, coordinator, textView) = try divergedEmojiEditor()
+    textView.insertText("x", replacementRange: NSRange(location: 2, length: 0))
+    #expect(textView.string == "a🙂b", "拒否後もずれた表示が残った")
+    coordinator.finishEditing(textView)
+    #expect(model.transcript.text == "a🙂b" && textView.string == "a🙂b", "ずれた表示を本文に取り込んだ")
+    #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 4), "音声の取り消し履歴を失った")
+  }
+
+  @Test("表示がずれた状態で絵文字の途中から変換を始めても、確定後に本文と取り消し履歴を保つ")
+  func compositionFromDivergedViewKeepsTranscript() throws {
+    let (model, coordinator, textView) = try divergedEmojiEditor()
+    textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 2, length: 0))
+    coordinator.sync(textView)
+    if textView.hasMarkedText() {
+      textView.insertText("下", replacementRange: textView.markedRange())
+    }
+    coordinator.finishEditing(textView)
+    #expect(model.transcript.text.contains("a🙂b"), "変換の確定で絵文字が化けた: \(model.transcript.text)")
+    #expect(!model.transcript.text.unicodeScalars.contains("\u{FFFD}"))
+    #expect(model.transcript.text == textView.string)
+    #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 4), "音声の取り消し履歴を失った")
+  }
+
+  @Test("変換開始後の表示が本文とずれ、確定の置換が絵文字を割るときは、化けさせずに表示から読み直す")
+  func compositionCommitSplittingEmojiRebuildsFromView() throws {
+    let (model, coordinator, textView, storage) = try editor()
+    model.commitFinal("a🙂b")
+    coordinator.sync(textView)
+    storage.replaceCharacters(in: NSRange(location: 3, length: 1), with: "")
+    // 表示 `a🙂` の位置 1 で変換を始めると、本文上の置換範囲は (1,1) になり 🙂 を割る。
+    textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: 1, length: 0))
+    coordinator.sync(textView)
+    textView.insertText("下", replacementRange: textView.markedRange())
+    coordinator.finishEditing(textView)
+    // applyComposition は拒否し、仕様どおり表示から本文を読み直して取り消し履歴を破棄する。
+    #expect(model.transcript.text == "a下🙂" && textView.string == "a下🙂")
+    #expect(!model.transcript.text.unicodeScalars.contains("\u{FFFD}"))
+    #expect(model.transcript.lastSpeechSegmentRange == nil)
+  }
+
   @Test("確定は打った文字を 1 文字も動かさない")
   func commitKeepsTheTypedText() throws {
     let (model, coordinator, textView, storage) = try editor()

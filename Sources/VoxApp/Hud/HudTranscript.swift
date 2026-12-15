@@ -413,6 +413,10 @@ public struct TranscriptEditor: NSViewRepresentable {
       guard buffer.canEdit(range: affectedCharRange, markedLength: markedLength) else {
         // T21。「文字が打てなくなった」の再発を検知するため、拒否した回を残す。
         logEditRejected(affectedCharRange)
+        // 表示が本文とずれていたら本文を正として描き直す。ずれた表示を残すと、
+        // 後の読み直しがそれを本文に取り込み、文字と音声の取り消し履歴を失う。
+        // 変換を始める判定の間は hasMarkedText が真でも marked text は空なので、長さで見る。
+        if markedLength == 0, !buffer.text.utf16.elementsEqual(textView.string.utf16) { redraw(textView) }
         return false
       }
       let replacement = replacementString ?? ""
@@ -459,10 +463,7 @@ public struct TranscriptEditor: NSViewRepresentable {
       model.acceptEdit(buffer)
       textView.typingAttributes = TranscriptEditor.committedAttributes
       // ビューの並びが buffer とずれたら buffer を正として描き直す（3 区画の順を戻す）。
-      if appliedEdit, textView.string != buffer.text, let storage = textView.textStorage {
-        storage.setAttributedString(rendered(buffer))
-        setSelection(textView, to: NSRange(location: buffer.caret, length: 0))
-      }
+      if appliedEdit, textView.string != buffer.text { redraw(textView) }
     }
 
     /// caret の保護。選択が淡色域に掛かったら編集可能域に丸める（T17）。
@@ -536,6 +537,12 @@ public struct TranscriptEditor: NSViewRepresentable {
       isComposing = value
       model.isComposing = value
       if value { model.hadInput = true }
+    }
+
+    private func redraw(_ textView: NSTextView) {
+      guard let storage = textView.textStorage else { return }
+      storage.setAttributedString(rendered(buffer))
+      setSelection(textView, to: NSRange(location: buffer.caret, length: 0))
     }
 
     private func setSelection(_ textView: NSTextView, to range: NSRange) {
