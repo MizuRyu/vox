@@ -438,21 +438,28 @@ public struct TranscriptEditor: NSViewRepresentable {
       setComposing(false)
       defer { compositionRange = nil }
       let beforeTyped = buffer.head.count + buffer.tail.count
-      // 受理した編集を buffer に当てた回だけ、並びの食い違いを直す（想定外の経路の保険）。
-      var appliedEdit = false
+      // buffer を正とした回だけ、並びの食い違いを直す（想定外の経路の保険）。
+      var keepsBuffer = false
       if let edit = pendingEdit {
         pendingEdit = nil
         buffer.replace(range: edit.range, with: edit.text)
         model.typedCharacters += edit.text.count
         model.hadInput = true
-        appliedEdit = true
+        keepsBuffer = true
       } else if let recovered = editableParts(of: textView.string) {
         // 変換の確定・取り消し（T15）、および shouldChangeTextIn を通らない経路（想定外）。
         // marked text が無くなった時点の実文字列から編集可能域（head / tail）を読み直す。
-        if !applyComposition(textView.string) {
+        switch applyComposition(textView.string) {
+        case .applied:
+          buffer.setCaret(textView.selectedRange().location)
+        case .rejected:
+          // 確定の置換が絵文字を割る。拒否した置換の結果である表示から本文を作り直すと、
+          // 表示に無い文字と音声の取り消し履歴を失うので、本文を正として描き直す。
+          keepsBuffer = true
+        case .unrestorable:
           buffer = TranscriptBuffer(head: recovered.head, tentative: buffer.tentative, tail: recovered.tail)
+          buffer.setCaret(textView.selectedRange().location)
         }
-        buffer.setCaret(textView.selectedRange().location)
         // 変換確定で増えた分だけを typed_chars に数える（取り消しなら 0）。
         if wasComposing {
           let after = buffer.head.count + buffer.tail.count
@@ -463,7 +470,7 @@ public struct TranscriptEditor: NSViewRepresentable {
       model.acceptEdit(buffer)
       textView.typingAttributes = TranscriptEditor.committedAttributes
       // ビューの並びが buffer とずれたら buffer を正として描き直す（3 区画の順を戻す）。
-      if appliedEdit, textView.string != buffer.text { redraw(textView) }
+      if keepsBuffer, textView.string != buffer.text { redraw(textView) }
     }
 
     /// caret の保護。選択が淡色域に掛かったら編集可能域に丸める（T17）。
@@ -506,22 +513,35 @@ public struct TranscriptEditor: NSViewRepresentable {
       setComposing(true)
       let marked = textView.markedRange()
       let replaced = buffer.length + marked.length - textView.string.utf16.count
-      if compositionRange == nil, replaced >= 0, marked.location <= buffer.length {
+      // 変換を始める通知の時点では marked 範囲がまだ空のことがある。空の範囲から求めた位置は
+      // marked text の位置ではないので記録しない（表示が本文より短いと replaced が 0 になり通る）。
+      if compositionRange == nil, marked.length > 0, replaced >= 0, marked.location <= buffer.length {
         compositionRange = NSRange(location: marked.location, length: replaced)
       }
     }
 
+    private enum CompositionResult {
+      case applied
+      /// 置換範囲は分かるが、本文の編集として許されない（絵文字の途中など）。
+      case rejected
+      /// 変換開始時の範囲から確定後の表示を再現できない。
+      case unrestorable
+    }
+
     // 同じ文字が並ぶと、差分だけでは手入力と音声の区別がつかない。変換開始時の範囲を使う。
-    private func applyComposition(_ string: String) -> Bool {
-      guard let range = compositionRange else { return false }
+    private func applyComposition(_ string: String) -> CompositionResult {
+      guard let range = compositionRange else {
+        // marked text が一度も入らなかった（変換の開始を拒否した）なら、本文はそのままで正しい。
+        return string.utf16.elementsEqual(buffer.text.utf16) ? .applied : .unrestorable
+      }
       let length = string.utf16.count - buffer.length + range.length
-      guard length >= 0, range.location + length <= string.utf16.count else { return false }
+      guard length >= 0, range.location + length <= string.utf16.count else { return .unrestorable }
       let replacement = (string as NSString).substring(with: NSRange(location: range.location, length: length))
       var updated = buffer
-      guard updated.replace(range: range, with: replacement),
-        updated.text.utf16.elementsEqual(string.utf16) else { return false }
+      guard updated.replace(range: range, with: replacement) else { return .rejected }
+      guard updated.text.utf16.elementsEqual(string.utf16) else { return .unrestorable }
       buffer = updated
-      return true
+      return .applied
     }
 
     /// T21。編集を拒否した回を stderr に残す（`Vox` の `voxLog` と同じ行形式）。

@@ -244,8 +244,8 @@ struct TranscriptEditorTests {
     #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 4), "音声の取り消し履歴を失った")
   }
 
-  @Test("変換開始後の表示が本文とずれ、確定の置換が絵文字を割るときは、化けさせずに表示から読み直す")
-  func compositionCommitSplittingEmojiRebuildsFromView() throws {
+  @Test("変換開始後の表示が本文とずれ、確定の置換が絵文字を割るときは、本文を保ち表示を描き直す")
+  func compositionCommitSplittingEmojiKeepsTranscript() throws {
     let (model, coordinator, textView, storage) = try editor()
     model.commitFinal("a🙂b")
     coordinator.sync(textView)
@@ -256,10 +256,10 @@ struct TranscriptEditorTests {
     coordinator.sync(textView)
     textView.insertText("下", replacementRange: textView.markedRange())
     coordinator.finishEditing(textView)
-    // applyComposition は拒否し、仕様どおり表示から本文を読み直して取り消し履歴を破棄する。
-    #expect(model.transcript.text == "a下🙂" && textView.string == "a下🙂")
-    #expect(!model.transcript.text.unicodeScalars.contains("\u{FFFD}"))
-    #expect(model.transcript.lastSpeechSegmentRange == nil)
+    // 拒否した置換の結果である表示から本文を作り直すと、末尾の b と取り消し履歴を失う。
+    #expect(model.transcript.text == "a🙂b", "拒否した確定で本文が変わった: \(model.transcript.text)")
+    #expect(textView.string == "a🙂b", "拒否後もずれた表示が残った: \(textView.string)")
+    #expect(model.transcript.lastSpeechSegmentRange == NSRange(location: 0, length: 4), "音声の取り消し履歴を失った")
   }
 
   @Test("確定は打った文字を 1 文字も動かさない")
