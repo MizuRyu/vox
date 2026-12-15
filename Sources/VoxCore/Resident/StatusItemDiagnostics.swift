@@ -19,6 +19,7 @@ public enum StatusItemDiagnostics {
   }
 
   /// `reason` は測った契機。項目の矩形がどの画面とも重ならない回を `on_screen=false` として残す。
+  /// 配置前の項目は幅 0 で現れる。画面外に置かれた回と混ざらないよう `on_screen=unplaced` で分ける。
   public static func framesLine(
     reason: String, visible: Bool, button: Rect?, screens: [Rect]
   ) -> String {
@@ -27,7 +28,7 @@ public enum StatusItemDiagnostics {
     guard let button else {
       return "\(head) button=- on_screen=unknown screens=\(list)"
     }
-    let onScreen = screens.contains { overlaps(button, $0) }
+    let onScreen = isEmpty(button) ? "unplaced" : String(screens.contains { overlaps(button, $0) })
     return "\(head) button=\(describe(button)) on_screen=\(onScreen) screens=\(list)"
   }
 
@@ -35,10 +36,11 @@ public enum StatusItemDiagnostics {
     String(format: "{%.1f,%.1f,%.1f,%.1f}", rect.x, rect.y, rect.width, rect.height)
   }
 
+  private static func isEmpty(_ rect: Rect) -> Bool { rect.width <= 0 || rect.height <= 0 }
+
   /// 空の矩形はどの画面とも重ならない（`CGRect.intersects` と同じ扱い）。
-  /// 配置前の項目は幅 0 で現れるので、画面内に見えてしまわないようにする。
   private static func overlaps(_ rect: Rect, _ other: Rect) -> Bool {
-    guard rect.width > 0, rect.height > 0, other.width > 0, other.height > 0 else { return false }
+    guard !isEmpty(rect), !isEmpty(other) else { return false }
     return rect.x < other.x + other.width && other.x < rect.x + rect.width
       && rect.y < other.y + other.height && other.y < rect.y + rect.height
   }
