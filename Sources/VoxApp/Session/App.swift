@@ -213,54 +213,36 @@ final class VoxController {
 
   private func handle(_ event: HotkeyEvent) {
     switch event {
-    case .toggle(let at):
-      toggle(at: at)
-    case .holdBegan(let at):
-      // トグルで始めた録音の途中で押しても、その録音の終わり方は変えない。
-      guard state == .idle else { return }
-      begin(toggleOnMilliseconds: at, targetOverride: nil)
-      recording?.finishesOnRelease = true
-    case .holdEnded(let at):
-      releaseHold(at: at)
-    case .escape:
-      switch state {
-      case .starting:
-        discardedTranscript.remember(hud.model.transcript.text)
-        recording?.cancelRequested = true
-        recording?.task?.cancel()
-        voxLog("escape queued state=starting")
-      case .recording:
-        // esc は破棄 1 回のみ（R14 改訂で「編集モードを抜ける」は廃止）。
-        discard()
-      case .finishing:
-        recording?.autoEnterCancelled = true
-      case .idle:
-        break
-      }
+    case .toggle(let at): route(.toggle, at: at)
+    case .holdBegan(let at): route(.holdBegan, at: at)
+    case .holdEnded(let at): route(.holdEnded, at: at)
+    case .escape(let at): route(.escape, at: at)
     }
   }
 
-  private func toggle(at: Double) {
-    switch state {
-    case .idle:
+  private func releaseHold(at: Double) { route(.holdEnded, at: at) }
+
+  private func route(_ event: RecordingKeyEvent, at: Double) {
+    let action = RecordingKeyRoute.action(
+      for: event, at: at, phase: state, finishesOnRelease: recording?.finishesOnRelease == true,
+      listeningSince: recording?.listeningSince)
+    switch action {
+    case .begin(let finishesOnRelease):
       begin(toggleOnMilliseconds: at, targetOverride: nil)
-    case .recording:
+      recording?.finishesOnRelease = finishesOnRelease
+    case .finish:
       finish(toggleOffMilliseconds: at)
-    case .starting:
-      voxLog("toggle ignored state=starting")
-    case .finishing:
-      voxLog("toggle ignored state=finishing")
-    }
-  }
-
-  private func releaseHold(at: Double) {
-    guard let recording, recording.finishesOnRelease, state == .starting || state == .recording
-    else { return }
-    // マイクが聞き始める前に離した回は、確定しても本文が空なので取り消す。処理の順ではなく時刻で決める。
-    if let since = recording.listeningSince, at >= since {
-      toggle(at: at)
-    } else {
-      handle(.escape(atMilliseconds: at))
+    case .cancelStart:
+      discardedTranscript.remember(hud.model.transcript.text)
+      recording?.cancelRequested = true
+      recording?.task?.cancel()
+      voxLog("escape queued state=starting")
+    case .discard:
+      discard()
+    case .cancelAutoEnter:
+      recording?.autoEnterCancelled = true
+    case .ignore:
+      if event == .toggle, state != .idle { voxLog("toggle ignored state=\(state)") }
     }
   }
 

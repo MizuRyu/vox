@@ -83,7 +83,7 @@ images/                  README の画面例（合成データ）と再生成の
 | Transcript/ | TranscriptBuffer, TranscriptCaret, DiscardedTranscript（直前に破棄した本文 1 件の保持）, ProtectedSpans, FillerPass, QuestionMarkPass, SentencePunctuationPass, CommittedText, DictionaryPass, DictionaryDocument, DictionaryRows, FilePathFormat, AnalyzerFinalizePoint, SpeechAssetReadiness, HandsFreePolicy, PauseCommitPolicy, HudEditCommand, HudPlacement |
 | Injection/ | InjectionSafety, AutoEnter, TerminalAutoEnter, ActivationPolicy |
 | Settings/ | AppSettings, HotkeyBinding, HoldKey, SettingsPresentationState, SetupPermissions |
-| Resident/ | ResidentPolicy, StatusItemDiagnostics, ExternalCommand, ExecutableIntegrity |
+| Resident/ | ResidentPolicy, StatusItemDiagnostics, ExternalCommand, RecordingKeyRoute（録音キーの出来事から録音の操作への振り分け）, ExecutableIntegrity |
 | Records/ | HistoryRecord, MetricsRecord, RecordingSidecar, RecordingRetention |
 | Process/ | MonotonicClock, Poll, PrivateFileSafety |
 
