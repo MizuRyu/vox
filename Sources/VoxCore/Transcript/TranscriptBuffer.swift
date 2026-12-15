@@ -154,20 +154,38 @@ public struct TranscriptBuffer: Equatable, Sendable {
   /// 変換のたびに `[caret, caret + markedLength)` が置き換わる。
   /// buffer 側は変換確定まで更新しない（marked text はどの領域にも入っていない）ので、
   /// この範囲に収まる編集だけ追加で許可する。`markedLength` が 0 なら従来どおり。
+  ///
+  /// ビューとずれた回の範囲が絵文字（サロゲートペア）の途中を指すと、置換で孤立サロゲートが
+  /// `U+FFFD` に化ける。その範囲は本文を変えずに拒否する。
   public func canEdit(range: NSRange, markedLength: Int = 0) -> Bool {
     guard range.location >= 0, range.length >= 0 else { return false }
     let end = range.location + range.length
-    // 淡色が無いときは全体がひと続きの編集可能域（`head` と `tail` の境目は見えない）。
-    if tentative.isEmpty, end <= length { return true }
-    if end <= headEnd { return true }
-    if range.location >= tentativeEnd, end <= length { return true }
-    guard markedLength > 0 else { return false }
+    // 変換中の範囲は marked text を含むビューの位置で、本文の文字境界とは照合できない。
+    guard markedLength > 0 else {
+      return isEditable(range.location, end)
+        && !splitsSurrogatePair(at: range.location) && !splitsSurrogatePair(at: end)
+    }
+    if isEditable(range.location, end) { return true }
     // marked text の起点は caret だが、ビューが先に動いている場合に備えて
     // 編集可能域の境目も起点として許す。
     for anchor in [caret, headEnd, tentativeEnd, length] {
       if range.location >= anchor, end <= anchor + markedLength { return true }
     }
     return false
+  }
+
+  private func isEditable(_ location: Int, _ end: Int) -> Bool {
+    // 淡色が無いときは全体がひと続きの編集可能域（`head` と `tail` の境目は見えない）。
+    if tentative.isEmpty { return end <= length }
+    return end <= headEnd || (location >= tentativeEnd && end <= length)
+  }
+
+  /// 位置が上位サロゲートと下位サロゲートの間を指すか。
+  private func splitsSurrogatePair(at location: Int) -> Bool {
+    let units = text as NSString
+    guard location > 0, location < units.length else { return false }
+    return UTF16.isLeadSurrogate(units.character(at: location - 1))
+      && UTF16.isTrailSurrogate(units.character(at: location))
   }
 
   /// 打った文字。淡色域の内部なら拒否する。淡色の後ろ（`tail` 側）に打った分は `tail` に入り、
@@ -214,8 +232,14 @@ public struct TranscriptBuffer: Equatable, Sendable {
   }
 
   /// caret を編集可能域に丸める。淡色域の内部を指したら**全体の末尾**に寄せる
-  /// （T21: `tail` の末尾が次に打つ自然な位置）。
+  /// （T21: `tail` の末尾が次に打つ自然な位置）。絵文字の途中を指したらその先頭に寄せ、
+  /// 音声の挿入で絵文字を割らない。
   public func clampCaret(_ location: Int) -> Int {
+    let location = editableLocation(location)
+    return splitsSurrogatePair(at: location) ? location - 1 : location
+  }
+
+  private func editableLocation(_ location: Int) -> Int {
     if location <= 0 { return 0 }
     if location <= headEnd { return location }
     if location >= length { return length }

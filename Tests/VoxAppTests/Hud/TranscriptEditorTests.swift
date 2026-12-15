@@ -198,6 +198,17 @@ struct TranscriptEditorTests {
       "淡色域への編集を受理した")
   }
 
+  @Test("絵文字の途中を指す編集は拒否し、本文を化けさせない")
+  func editsSplittingAnEmojiAreRejected() throws {
+    let (model, coordinator, textView, _) = try editor()
+    model.commitFinal("a🙂b")
+    coordinator.sync(textView)
+    #expect(
+      coordinator.textView(textView, shouldChangeTextIn: NSRange(location: 2, length: 0), replacementString: "x")
+        == false, "絵文字の途中への編集を受理した")
+    #expect(textView.string == "a🙂b" && model.transcript.text == "a🙂b")
+  }
+
   @Test("確定は打った文字を 1 文字も動かさない")
   func commitKeepsTheTypedText() throws {
     let (model, coordinator, textView, storage) = try editor()
