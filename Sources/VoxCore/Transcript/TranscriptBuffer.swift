@@ -255,7 +255,9 @@ public struct TranscriptBuffer: Equatable, Sendable {
     let location = clampCaret(start)
     guard range.length > 0 else { return NSRange(location: location, length: 0) }
     let limit = tentative.isEmpty || location > headEnd ? length : headEnd
-    let end = max(location, min(start + range.length, limit))
+    // NSNotFound など末尾を越える位置に長さを足すと溢れる。溢れたら区画の終わりで止める。
+    let (sum, overflow) = start.addingReportingOverflow(range.length)
+    let end = max(location, overflow ? limit : min(sum, limit))
     return NSRange(location: location, length: (splitsSurrogatePair(at: end) ? end + 1 : end) - location)
   }
 }

@@ -79,6 +79,12 @@ struct SurrogateBoundaryTests {
     #expect(dim.clampSelection(NSRange(location: 6, length: 1)) == NSRange(location: 6, length: 2))
   }
 
+  @Test("位置が NSNotFound の選択は末尾の caret に丸め、終点の計算で溢れない")
+  func selectionAtNotFoundDoesNotOverflow() {
+    let buffer = TranscriptBuffer(head: Self.smile)
+    #expect(buffer.clampSelection(NSRange(location: NSNotFound, length: 1)) == NSRange(location: 4, length: 0))
+  }
+
   @Test("絵文字の途中を指す位置へ音声を入れても割らない")
   func speechInsertInsidePair() {
     // HUD は caret を挿入位置に渡す。ずれた回の caret が途中を指していた場合。
