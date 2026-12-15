@@ -74,6 +74,33 @@ struct StatusItemDiagnosticsTests {
     }
   }
 
+  @Test(
+    "幅 0 の矩形はどの契機でも on_screen=unplaced で残る",
+    arguments: ["startup", "setup_opened", "screen_change"])
+  func testEmptyFrameIsUnplacedForEveryReason(reason: String) {
+    #expect(
+      Self.onScreen(
+        StatusItemDiagnostics.framesLine(
+          reason: reason, visible: true, button: .init(x: 0, y: 0, width: 0, height: 24),
+          screens: [.init(x: 0, y: 0, width: 1_512, height: 982)])) == "unplaced",
+      "an unplaced status item was recorded as placed for reason \(reason)")
+  }
+
+  @Test("幅か高さが負の矩形は未配置ではなく on_screen=false で残る")
+  func testNegativeFrameIsNotUnplaced() {
+    let screens: [StatusItemDiagnostics.Rect] = [.init(x: 0, y: 0, width: 1_512, height: 982)]
+    for button: StatusItemDiagnostics.Rect in [
+      .init(x: 700, y: 950, width: -30, height: 24),
+      .init(x: 700, y: 950, width: 30, height: -24)
+    ] {
+      #expect(
+        Self.onScreen(
+          StatusItemDiagnostics.framesLine(
+            reason: "screen_change", visible: true, button: button, screens: screens)) == "false",
+        "a frame with a negative size was recorded outside the unplaced definition (zero only)")
+    }
+  }
+
   /// 起動 → セットアップ表示 → 2枚目の画面を外した直後 → 配置し直された後 の順に、
   /// 項目と画面の矩形を合成する。未配置・配置後の画面外・正常が別の値で残ることを確かめる。
   @Test("起動から画面変更までの時系列で未配置・画面外・正常が区別される")
